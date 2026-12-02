@@ -21,7 +21,9 @@ import {
   HardHat,
   Paintbrush,
   Sparkles,
-  Layers
+  Layers,
+  GraduationCap,
+  Gift
 } from 'lucide-react';
 
 const ICON_MAP: Record<string, LucideIcon> = {
@@ -45,6 +47,8 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Paintbrush,
   Sparkles,
   Layers,
+  GraduationCap,
+  Gift,
 };
 
 interface CategoryIconProps {
@@ -86,6 +90,13 @@ export function getCategoryColor(categoryName: string): string {
       return '#15803d'; // Emerald-700
     case 'virements émis':
       return '#e11d48'; // Rose-600
+    case 'education et famille':
+    case 'éducation et famille':
+      return '#0284c7'; // Sky-600
+    case 'cadeaux et solidarité':
+      return '#d946ef'; // Fuchsia-500
+    case 'remboursements':
+      return '#22c55e'; // Green-500
     default:
       return '#64748b'; // Slate-500
   }

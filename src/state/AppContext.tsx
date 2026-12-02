@@ -9,7 +9,10 @@ import {
   calculateFinancialStats,
   calculateCategorySpending,
   calculateMonthlyCashFlow,
-  MONTH_NAMES_FR,
+  getAvailableMonths,
+  getLatestTransactionMonth,
+  subtractMonthsFromYm,
+  formatMonthLabelFr,
 } from '../utils/budgetCalculations';
 import { errorManager } from '../errors/errorManager';
 
@@ -24,9 +27,13 @@ interface AppContextValue {
   financialStats: FinancialStats;
   categoriesSpending: CategorySpending[];
   monthlyCashFlow: MonthlyCashFlow[];
+  availableMonths: string[];
+  latestMonth: string;
   periodLabel: string;
   // Functional Action helpers
+  setTransactions: (txs: Transaction[]) => void;
   addTransaction: (tx: Partial<Transaction>) => void;
+  addTransactions: (txs: Transaction[]) => void;
   updateTransaction: (tx: Partial<Transaction> & { id: string }) => void;
   deleteTransaction: (id: string) => void;
   togglePointed: (id: string) => void;
@@ -60,7 +67,16 @@ function getInitialState(): AppState {
     if (savedTx) {
       const parsed = errorManager.safeParse<Transaction[]>(savedTx, []);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        initialTransactions = parsed;
+        // Fix any previously misclassified outgoing transfers stored with amount < 0
+        initialTransactions = parsed.map(tx => {
+          if (tx.amount < 0 && tx.category === 'Virements reçus') {
+            return { ...tx, category: 'Virements émis' };
+          }
+          if (tx.amount > 0 && tx.category === 'Virements émis') {
+            return { ...tx, category: 'Virements reçus' };
+          }
+          return tx;
+        });
       }
     }
   }
@@ -77,12 +93,17 @@ function getInitialState(): AppState {
     if (savedCats) {
       const parsed = errorManager.safeParse<BudgetCategory[]>(savedCats, []);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Ensure "Travaux" is present even for returning users
-        const hasTravaux = parsed.some(c => c.name.toLowerCase() === 'travaux');
-        if (!hasTravaux) {
-          const travauxCat = INITIAL_CATEGORIES.find(c => c.name === 'Travaux');
-          if (travauxCat) parsed.unshift(travauxCat);
-        }
+        // Ensure all core initial categories (like Travaux, Education et Famille, etc.) exist for returning users
+        const existingNames = new Set(parsed.map(c => c.name.toLowerCase()));
+        INITIAL_CATEGORIES.forEach(initCat => {
+          if (!existingNames.has(initCat.name.toLowerCase())) {
+            if (initCat.name === 'Travaux') {
+              parsed.unshift(initCat);
+            } else {
+              parsed.push(initCat);
+            }
+          }
+        });
         initialCategories = parsed;
       }
     }
@@ -128,6 +149,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [state.toastMessage]);
 
   // --- Functional Selectors ---
+  const availableMonths = useMemo(() => {
+    return getAvailableMonths(state.transactions);
+  }, [state.transactions]);
+
+  const latestMonth = useMemo(() => {
+    return getLatestTransactionMonth(state.transactions);
+  }, [state.transactions]);
+
   const filteredTransactions = useMemo(() => {
     return filterTransactions(state.transactions, state.filters);
   }, [state.transactions, state.filters]);
@@ -146,19 +175,47 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const periodLabel = useMemo(() => {
     const p = state.filters.period;
-    if (p === 'all') return 'Toutes les opérations (2026)';
-    if (p === 'last3months') return 'Derniers 3 mois';
-    if (p === 'last6months') return 'Derniers 6 mois';
-    if (p.startsWith('2026-')) {
-      const monthNum = parseInt(p.split('-')[1], 10) - 1;
-      return `${MONTH_NAMES_FR[monthNum]} 2026`;
+    if (p === 'all') {
+      if (availableMonths.length >= 2) {
+        const oldest = formatMonthLabelFr(availableMonths[availableMonths.length - 1], true);
+        const newest = formatMonthLabelFr(availableMonths[0], true);
+        return `Toutes les opérations (${oldest} - ${newest})`;
+      }
+      if (availableMonths.length === 1) {
+        return `Toutes les opérations (${formatMonthLabelFr(availableMonths[0])})`;
+      }
+      return 'Toutes les opérations';
+    }
+    if (p === 'last3months') {
+      const startYm = subtractMonthsFromYm(latestMonth, 2);
+      return `Derniers 3 mois (${formatMonthLabelFr(startYm, true)} - ${formatMonthLabelFr(latestMonth, true)})`;
+    }
+    if (p === 'last6months') {
+      const startYm = subtractMonthsFromYm(latestMonth, 5);
+      return `Derniers 6 mois (${formatMonthLabelFr(startYm, true)} - ${formatMonthLabelFr(latestMonth, true)})`;
+    }
+    if (p === 'custom') {
+      const start = state.filters.customStartDate || '...';
+      const end = state.filters.customEndDate || '...';
+      return `Période du ${start} au ${end}`;
+    }
+    if (/^\d{4}-\d{2}$/.test(p)) {
+      return formatMonthLabelFr(p);
     }
     return p;
-  }, [state.filters.period]);
+  }, [state.filters.period, state.filters.customStartDate, state.filters.customEndDate, availableMonths, latestMonth]);
 
   // --- Dispatcher Actions ---
+  const setTransactions = (txs: Transaction[]) => {
+    dispatch({ type: 'SET_TRANSACTIONS', payload: txs });
+  };
+
   const addTransaction = (tx: Partial<Transaction>) => {
     dispatch({ type: 'ADD_TRANSACTION', payload: tx });
+  };
+
+  const addTransactions = (txs: Transaction[]) => {
+    dispatch({ type: 'ADD_TRANSACTIONS', payload: txs });
   };
 
   const updateTransaction = (tx: Partial<Transaction> & { id: string }) => {
@@ -238,8 +295,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         financialStats,
         categoriesSpending,
         monthlyCashFlow,
+        availableMonths,
+        latestMonth,
         periodLabel,
+        setTransactions,
         addTransaction,
+        addTransactions,
         updateTransaction,
         deleteTransaction,
         togglePointed,

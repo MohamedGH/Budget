@@ -9,7 +9,43 @@ export interface ParseResult {
   detectedFormat: string;
 }
 
-// Convert "17/08/2026" or "2026-08-17" or "08/17/2026" to "YYYY-MM-DD"
+// Normalize accents and whitespace for reliable keyword matching
+function normalizeForMatch(str: string): string {
+  return str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// RFC-aware CSV row splitter that preserves unquoted spaces
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+// Convert "17/08/2026", "17/08/26", or "2026-08-17" to "YYYY-MM-DD"
 export function normalizeDate(rawDateStr: string): string {
   if (!rawDateStr) return new Date().toISOString().split('T')[0];
   const cleaned = rawDateStr.trim().replace(/"/g, '');
@@ -20,6 +56,16 @@ export function normalizeDate(rawDateStr: string): string {
     const day = dmyMatch[1].padStart(2, '0');
     const month = dmyMatch[2].padStart(2, '0');
     const year = dmyMatch[3];
+    return `${year}-${month}-${day}`;
+  }
+
+  // Format DD/MM/YY or DD-MM-YY
+  const dmyShortMatch = cleaned.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/);
+  if (dmyShortMatch) {
+    const day = dmyShortMatch[1].padStart(2, '0');
+    const month = dmyShortMatch[2].padStart(2, '0');
+    const yearNum = parseInt(dmyShortMatch[3], 10);
+    const year = yearNum >= 70 ? `19${dmyShortMatch[3]}` : `20${dmyShortMatch[3]}`;
     return `${year}-${month}-${day}`;
   }
 
@@ -35,7 +81,11 @@ export function normalizeDate(rawDateStr: string): string {
   // Fallback try Date.parse
   const timestamp = Date.parse(cleaned);
   if (!isNaN(timestamp)) {
-    return new Date(timestamp).toISOString().split('T')[0];
+    const d = new Date(timestamp);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   }
 
   return new Date().toISOString().split('T')[0];
@@ -62,21 +112,89 @@ export function normalizeAmount(rawAmount: string | number): number {
 }
 
 // Smart automatic categorization fallback if category is blank or unclear
-export function guessCategory(label: string, rawDescription: string = ''): { category: string; subCategory?: string } {
-  const text = `${label} ${rawDescription}`.toLowerCase();
+export function guessCategory(
+  label: string,
+  rawDescription: string = '',
+  amount?: number
+): { category: string; subCategory?: string } {
+  const text = normalizeForMatch(`${label} ${rawDescription}`);
 
-  if (text.includes('caf') || text.includes('allocations')) {
-    return { category: 'Allocations', subCategory: 'Allocations familiales' };
-  }
-  if (text.includes('vir recu') || text.includes('salaire') || text.includes('paie') || text.includes('remboursement') || text.includes('rembt')) {
-    return { category: 'Virements reçus', subCategory: 'Virement entrant' };
-  }
-  if (text.includes('vir emis') || text.includes('virement emis')) {
+  const isOutgoingTransfer =
+    text.includes('vir emis') ||
+    text.includes('virement emis') ||
+    text.includes('virement sortant') ||
+    text.includes('vir permanent') ||
+    /\bvir(?:ement)?\s+(?:europeen|inst|instantane|sepa|permanent)?\s*emis\b/.test(text) ||
+    /\bvir(?:ement)?\s+(?:europeen|inst|instantane|sepa|permanent)?\s*pour\s*:/.test(text);
+
+  const isIncomingTransfer =
+    text.includes('vir recu') ||
+    text.includes('virement recu') ||
+    text.includes('virement entrant') ||
+    /\bvir(?:ement)?\s+(?:europeen|inst|instantane|sepa|permanent)?\s*recu\b/.test(text) ||
+    /\bvir\s+inst\s+re\b/.test(text);
+
+  const isGenericTransfer =
+    isOutgoingTransfer ||
+    isIncomingTransfer ||
+    /\bvir(?:ement)?\b/.test(text);
+
+  // 1. Outgoing transfers ALWAYS take precedence over "remboursement" in motif/description
+  if (isOutgoingTransfer) {
+    if (amount !== undefined && amount > 0) {
+      return { category: 'Virements reçus', subCategory: 'Virement entrant' };
+    }
     return { category: 'Virements émis', subCategory: 'Virement sortant' };
   }
-  if (text.includes('leroy merlin') || text.includes('castorama') || text.includes('bricolage') || text.includes('brico') || text.includes('outillage') || text.includes('peinture') || text.includes('travaux') || text.includes('bricomarche') || text.includes('point p') || text.includes('saint maclou')) {
+
+  // 2. Allocations (CAF etc.) when not a negative debit
+  if ((text.includes('caf') || text.includes('allocations')) && (amount === undefined || amount >= 0)) {
+    return { category: 'Allocations', subCategory: 'Allocations familiales' };
+  }
+
+  // 3. Travaux & Bricolage
+  if (
+    text.includes('leroy merlin') ||
+    text.includes('castorama') ||
+    text.includes('bricolage') ||
+    text.includes('brico') ||
+    text.includes('outillage') ||
+    text.includes('peinture') ||
+    text.includes('travaux') ||
+    text.includes('bricomarche') ||
+    text.includes('point p') ||
+    text.includes('saint maclou')
+  ) {
     return { category: 'Travaux', subCategory: 'Bricolage & Matériaux' };
   }
+
+  // 4. Incoming transfers & income keywords (only if not a negative outflow)
+  if (
+    isIncomingTransfer ||
+    text.includes('salaire') ||
+    text.includes('paie') ||
+    text.includes('remboursement') ||
+    text.includes('rembt')
+  ) {
+    if (amount !== undefined && amount < 0) {
+      if (isGenericTransfer) {
+        return { category: 'Virements émis', subCategory: 'Virement sortant' };
+      }
+    } else {
+      return { category: 'Virements reçus', subCategory: 'Virement entrant' };
+    }
+  }
+
+  // 5. Generic "virement" keyword without explicit "emis"/"recu": disambiguate by sign
+  if (isGenericTransfer && amount !== undefined) {
+    if (amount < 0) {
+      return { category: 'Virements émis', subCategory: 'Virement sortant' };
+    }
+    if (amount > 0) {
+      return { category: 'Virements reçus', subCategory: 'Virement entrant' };
+    }
+  }
+
   if (text.includes('auchan') || text.includes('carrefour') || text.includes('lidl') || text.includes('leclerc') || text.includes('monoprix') || text.includes('boucher') || text.includes('boulangerie') || text.includes('market') || text.includes('primeur') || text.includes('meat')) {
     return { category: 'Vie quotidienne', subCategory: 'Alimentation' };
   }
@@ -110,8 +228,8 @@ export function guessCategory(label: string, rawDescription: string = ''): { cat
   if (text.includes('tunisair') || text.includes('air france') || text.includes('nouvelair') || text.includes('opodo') || text.includes('sncf') || text.includes('vol') || text.includes('hotel') || text.includes('voyage')) {
     return { category: 'Voyages et Transports', subCategory: 'Transports longue distance' };
   }
-  if (text.includes('travaux') || text.includes('loyer') || text.includes('edf') || text.includes('engie')) {
-    return { category: 'Logement', subCategory: 'Travaux et logement' };
+  if (text.includes('loyer') || text.includes('edf') || text.includes('engie')) {
+    return { category: 'Logement', subCategory: 'Logement & Énergie' };
   }
 
   return { category: 'Autres dépenses', subCategory: '' };
@@ -119,12 +237,13 @@ export function guessCategory(label: string, rawDescription: string = ''): { cat
 
 // Parse Raw Statement Text (Handles French Bank exports & standard CSVs)
 export function parseBankStatement(csvText: string): ParseResult {
-  if (!csvText || !csvText.trim()) {
+  const cleanedCsv = (csvText || '').replace(/^\uFEFF/, '').trim();
+  if (!cleanedCsv) {
     return { transactions: [], totalRows: 0, successCount: 0, errorCount: 0, detectedDelimiter: ';', detectedFormat: 'Empty' };
   }
 
   // Detect delimiter
-  const firstLines = csvText.trim().split(/\r?\n/).slice(0, 5).join('\n');
+  const firstLines = cleanedCsv.split(/\r?\n/).slice(0, 5).join('\n');
   const semicolonCount = (firstLines.match(/;/g) || []).length;
   const commaCount = (firstLines.match(/,/g) || []).length;
   const tabCount = (firstLines.match(/\t/g) || []).length;
@@ -136,13 +255,13 @@ export function parseBankStatement(csvText: string): ParseResult {
     delimiter = '\t';
   }
 
-  const lines = csvText.trim().split(/\r?\n/).filter(line => line.trim().length > 0);
+  const lines = cleanedCsv.split(/\r?\n/).filter(line => line.trim().length > 0);
   if (lines.length === 0) {
     return { transactions: [], totalRows: 0, successCount: 0, errorCount: 0, detectedDelimiter: delimiter, detectedFormat: 'Empty' };
   }
 
   // Analyze header line
-  const headerCells = lines[0].split(delimiter).map(c => c.trim().toLowerCase().replace(/"/g, ''));
+  const headerCells = splitCsvLine(lines[0], delimiter).map(c => c.toLowerCase().replace(/"/g, '').trim());
   
   let dateIdx = -1;
   let bookingDateIdx = -1;
@@ -151,39 +270,60 @@ export function parseBankStatement(csvText: string): ParseResult {
   let categoryIdx = -1;
   let subCategoryIdx = -1;
   let amountIdx = -1;
+  let soldeIdx = -1;
   let debitIdx = -1;
   let creditIdx = -1;
   let pointedIdx = -1;
   let accountNumIdx = -1;
   let accountLabelIdx = -1;
+  let notesIdx = -1;
 
   headerCells.forEach((header, idx) => {
-    if (header.includes('date transaction') || (header.includes('date') && dateIdx === -1 && !header.includes('compta') && !header.includes('valeur'))) {
+    const normHeader = normalizeForMatch(header);
+    if (normHeader.includes('date transaction') || (normHeader.includes('date') && dateIdx === -1 && !normHeader.includes('compta') && !normHeader.includes('valeur'))) {
       dateIdx = idx;
-    } else if (header.includes('date comptabilisation') || header.includes('date valeur') || header.includes('booking date')) {
+    } else if (normHeader.includes('date comptabilisation') || normHeader.includes('date valeur') || normHeader.includes('booking date')) {
       bookingDateIdx = idx;
-    } else if (header.includes('libell') && (header.includes('op') || header.includes('court') || header.includes('trans')) || header.includes('description') || header.includes('payee') || header.includes('merchant')) {
+    } else if (
+      (normHeader.includes('libell') && (normHeader.includes('op') || normHeader.includes('court') || normHeader.includes('trans'))) ||
+      normHeader.includes('description') ||
+      normHeader.includes('payee') ||
+      normHeader.includes('merchant')
+    ) {
       if (labelIdx === -1) labelIdx = idx;
-    } else if (header.includes('libell') && (header.includes('complet') || header.includes('detail')) || header.includes('memo') || header.includes('note')) {
-      rawDescIdx = idx;
-    } else if (header.includes('cat') && !header.includes('sous')) {
-      categoryIdx = idx;
-    } else if (header.includes('sous-cat') || header.includes('sub-cat') || header.includes('sous cat')) {
+    } else if (
+      (normHeader.includes('libell') && (normHeader.includes('complet') || normHeader.includes('detail'))) ||
+      normHeader.includes('detail / motif') ||
+      normHeader.includes('motif') ||
+      normHeader.includes('memo')
+    ) {
+      if (rawDescIdx === -1) rawDescIdx = idx;
+    } else if (normHeader === 'notes' || normHeader === 'note') {
+      notesIdx = idx;
+    } else if (normHeader.includes('sous-cat') || normHeader.includes('sub-cat') || normHeader.includes('sous cat')) {
       subCategoryIdx = idx;
-    } else if (header.includes('montant') || header.includes('amount') || header.includes('solde')) {
+    } else if (normHeader.includes('cat') && !normHeader.includes('sous')) {
+      categoryIdx = idx;
+    } else if (normHeader.includes('montant') || normHeader.includes('amount')) {
       amountIdx = idx;
-    } else if (header.includes('debit') || header.includes('dépense') || header.includes('depense')) {
+    } else if (normHeader.includes('solde') || normHeader.includes('balance')) {
+      soldeIdx = idx;
+    } else if (normHeader.includes('debit') || normHeader.includes('depense')) {
       debitIdx = idx;
-    } else if (header.includes('credit') || header.includes('recette') || header.includes('revenu')) {
+    } else if (normHeader.includes('credit') || normHeader.includes('recette') || normHeader.includes('revenu')) {
       creditIdx = idx;
-    } else if (header.includes('point') || header.includes('status') || header.includes('reconciled') || header.includes('rapproch')) {
+    } else if (normHeader.includes('point') || normHeader.includes('status') || normHeader.includes('reconciled') || normHeader.includes('rapproch')) {
       pointedIdx = idx;
-    } else if (header.includes('num compte') || header.includes('account number') || header.includes('compte') && !header.includes('libell')) {
+    } else if (normHeader.includes('num compte') || normHeader.includes('account number') || (normHeader.includes('compte') && !normHeader.includes('libell'))) {
       accountNumIdx = idx;
-    } else if (header.includes('libell') && header.includes('compte')) {
+    } else if (normHeader.includes('libell') && normHeader.includes('compte')) {
       accountLabelIdx = idx;
     }
   });
+
+  if (amountIdx === -1 && debitIdx === -1 && creditIdx === -1 && soldeIdx !== -1) {
+    amountIdx = soldeIdx;
+  }
 
   // Fallbacks if no matching header keywords found
   if (dateIdx === -1) dateIdx = 0;
@@ -203,15 +343,7 @@ export function parseBankStatement(csvText: string): ParseResult {
     const rawLine = lines[i];
     if (!rawLine.trim()) continue;
 
-    // Split line respecting quotes or simple delimiter
-    let cells: string[] = [];
-    if (rawLine.includes('"')) {
-      // Basic regex for CSV with quoted strings
-      const match = rawLine.match(/(?:[^\s;,\t"]+|"[^"]*")+/g);
-      cells = match ? match.map(m => m.replace(/^"|"$/g, '').trim()) : rawLine.split(delimiter);
-    } else {
-      cells = rawLine.split(delimiter).map(c => c.trim());
-    }
+    const cells = splitCsvLine(rawLine, delimiter);
 
     if (cells.length < 2) {
       errorCount++;
@@ -225,6 +357,7 @@ export function parseBankStatement(csvText: string): ParseResult {
       const rawDesc = rawDescIdx !== -1 ? cells[rawDescIdx] : undefined;
       let rawCat = categoryIdx !== -1 ? cells[categoryIdx] : '';
       let rawSubCat = subCategoryIdx !== -1 ? cells[subCategoryIdx] : '';
+      const rawNotes = notesIdx !== -1 ? cells[notesIdx] : undefined;
       
       // Calculate amount
       let amount = 0;
@@ -242,7 +375,7 @@ export function parseBankStatement(csvText: string): ParseResult {
 
       // Clean category if corrupted or blank
       if (!rawCat || rawCat.trim() === '' || rawCat.includes('\uFFFD')) {
-        const guessed = guessCategory(rawLabel, rawDesc);
+        const guessed = guessCategory(rawLabel, rawDesc, amount);
         rawCat = guessed.category;
         if (!rawSubCat) rawSubCat = guessed.subCategory || '';
       }
@@ -252,9 +385,41 @@ export function parseBankStatement(csvText: string): ParseResult {
       let cleanCat = rawCat.replace(/\uFFFD/g, 'é').trim();
       let cleanSubCat = rawSubCat ? rawSubCat.replace(/\uFFFD/g, 'é').trim() : undefined;
       let cleanDesc = rawDesc ? rawDesc.replace(/\uFFFD/g, 'é').trim() : undefined;
+      const cleanNotes = rawNotes ? rawNotes.replace(/\uFFFD/g, 'é').trim() : undefined;
+
+      // Normalize transfer category names & fix misclassified outgoing vs incoming transfers
+      const normCat = normalizeForMatch(cleanCat);
+      if (
+        normCat === 'virement emis' ||
+        normCat === 'virements emis' ||
+        normCat === 'virement sortant' ||
+        normCat === 'virements sortants'
+      ) {
+        cleanCat = amount > 0 ? 'Virements reçus' : 'Virements émis';
+      } else if (
+        normCat === 'virement recu' ||
+        normCat === 'virements recu' ||
+        normCat === 'virements recus' ||
+        normCat === 'virement entrant' ||
+        normCat === 'virements entrants'
+      ) {
+        cleanCat = amount < 0 ? 'Virements émis' : 'Virements reçus';
+      }
+
+      // Also catch bank misclassifications where label explicitly says VIR EMIS with negative amount
+      const checkText = normalizeForMatch(`${cleanLabel} ${cleanDesc || ''} ${cleanSubCat || ''}`);
+      if (
+        amount < 0 &&
+        (normCat.includes('virement') || normCat === 'autres depenses') &&
+        (checkText.includes('vir emis') ||
+          checkText.includes('virement emis') ||
+          /\bvir(?:ement)?\s+(?:europeen|inst|instantane|sepa|permanent)?\s*emis\b/.test(checkText))
+      ) {
+        cleanCat = 'Virements émis';
+        if (!cleanSubCat) cleanSubCat = 'Virement sortant';
+      }
 
       // Migrate bricolage/leroy merlin bank default sub-categories to Travaux
-      const checkText = `${cleanLabel} ${cleanDesc || ''} ${cleanSubCat || ''}`.toLowerCase();
       if (
         cleanCat === 'Vie quotidienne' &&
         (cleanSubCat?.toLowerCase().includes('bricolage') ||
@@ -288,6 +453,7 @@ export function parseBankStatement(csvText: string): ParseResult {
         amount,
         isPointed,
         currency: 'EUR',
+        notes: cleanNotes || undefined,
       });
 
       successCount++;
@@ -297,7 +463,7 @@ export function parseBankStatement(csvText: string): ParseResult {
   }
 
   // Sort by date descending
-  transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  transactions.sort((a, b) => b.date.localeCompare(a.date));
 
   return {
     transactions,

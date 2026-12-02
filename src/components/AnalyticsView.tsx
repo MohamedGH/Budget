@@ -60,6 +60,7 @@ import {
   calculateBudgetVarianceList,
   calculateDayOfWeekSpending,
   calculateFixedVsVariable,
+  getLatestTransactionMonth,
 } from '../utils/budgetCalculations';
 import { CategoryIcon } from './CategoryIcon';
 
@@ -88,9 +89,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('all');
   const [activeCategoryIndex, setActiveCategoryIndex] = useState<number | null>(null);
-  const [selectedDonutCat, setSelectedDonutCat] = useState<CategorySpending | null>(
-    categoriesSpending.length > 0 ? categoriesSpending[0] : null
-  );
+  const [selectedDonutCatName, setSelectedDonutCatName] = useState<string | null>(null);
   const [varianceFilter, setVarianceFilter] = useState<'all' | 'over' | 'under'>('all');
 
   // 1. Calculate 50/30/20 Rule Data
@@ -168,9 +167,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   // 5. Daily Pacing Curve
   const pacingData = useMemo(() => {
+    const pacingMonth = /^\d{4}-\d{2}$/.test(period)
+      ? period
+      : getLatestTransactionMonth(transactions);
     return calculateDailySpendingPacing(
       transactions,
-      period.startsWith('2026-') ? period : '2026-08',
+      pacingMonth,
       stats.totalBudget
     );
   }, [transactions, period, stats.totalBudget]);
@@ -196,6 +198,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   }, [categoriesSpending]);
 
   const totalPieSpent = pieData.reduce((sum, item) => sum + item.value, 0);
+
+  const selectedDonutCat = useMemo(() => {
+    const spendingWithData = categoriesSpending.filter(c => c.spent > 0);
+    if (selectedDonutCatName) {
+      const found = spendingWithData.find(c => c.category === selectedDonutCatName);
+      if (found) return found;
+    }
+    return spendingWithData[0] || categoriesSpending[0] || null;
+  }, [categoriesSpending, selectedDonutCatName]);
 
   return (
     <div className="space-y-6">
@@ -1116,11 +1127,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       dataKey="value"
                       onMouseEnter={(_, index) => {
                         setActiveCategoryIndex(index);
-                        setSelectedDonutCat(categoriesSpending[index] || null);
+                        const slice = pieData[index];
+                        if (slice) setSelectedDonutCatName(slice.name);
                       }}
                       onClick={(_, index) => {
-                        const item = categoriesSpending[index];
-                        if (item) onSelectCategoryFilter(item.category);
+                        const slice = pieData[index];
+                        if (slice) onSelectCategoryFilter(slice.name);
                       }}
                       className="cursor-pointer"
                     >

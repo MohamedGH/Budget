@@ -60,7 +60,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const handleLabelChange = (newLabel: string) => {
     setLabel(newLabel);
     if (!transactionToEdit && newLabel.trim().length >= 3) {
-      const guessed = guessCategory(newLabel);
+      const guessed = guessCategory(newLabel, '', type === 'expense' ? -1 : 1);
+      if (guessed.category && guessed.category !== 'Autres dépenses') {
+        setCategory(guessed.category);
+        if (guessed.subCategory) setSubCategory(guessed.subCategory);
+      }
+    }
+  };
+
+  const handleTypeChange = (nextType: 'expense' | 'income') => {
+    setType(nextType);
+    if (nextType === 'expense' && category === 'Virements reçus') {
+      setCategory('Virements émis');
+      setSubCategory('Virement sortant');
+    } else if (nextType === 'income' && category === 'Virements émis') {
+      setCategory('Virements reçus');
+      setSubCategory('Virement entrant');
+    } else if (!transactionToEdit && label.trim().length >= 3) {
+      const guessed = guessCategory(label, '', nextType === 'expense' ? -1 : 1);
       if (guessed.category && guessed.category !== 'Autres dépenses') {
         setCategory(guessed.category);
         if (guessed.subCategory) setSubCategory(guessed.subCategory);
@@ -132,7 +149,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
             <button
               type="button"
-              onClick={() => setType('expense')}
+              onClick={() => handleTypeChange('expense')}
               className={`py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 type === 'expense'
                   ? 'bg-rose-600 text-white shadow-xs'
@@ -143,7 +160,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setType('income')}
+              onClick={() => handleTypeChange('income')}
               className={`py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 type === 'income'
                   ? 'bg-emerald-600 text-white shadow-xs'
@@ -205,6 +222,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
               >
+                {category && !categories.some(c => c.name === category) && (
+                  <option value={category}>{category}</option>
+                )}
                 {categories.map((cat) => (
                   <option key={cat.id} value={cat.name}>
                     {cat.name}

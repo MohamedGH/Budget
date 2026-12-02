@@ -39,10 +39,52 @@ export function formatDate(dateStr: string): string {
   return dateStr;
 }
 
+export function subtractMonthsFromYm(ym: string, monthsBack: number): string {
+  const match = ym.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return ym;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const totalMonths = year * 12 + (month - 1) - monthsBack;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (((totalMonths % 12) + 12) % 12) + 1;
+  return `${targetYear}-${String(targetMonth).padStart(2, '0')}`;
+}
+
+export function getAvailableMonths(transactions: Transaction[]): string[] {
+  const monthsSet = new Set<string>();
+  transactions.forEach(tx => {
+    if (tx.date && /^\d{4}-\d{2}/.test(tx.date)) {
+      monthsSet.add(tx.date.substring(0, 7));
+    }
+  });
+  return Array.from(monthsSet).sort((a, b) => b.localeCompare(a));
+}
+
+export function getLatestTransactionMonth(transactions: Transaction[]): string {
+  const months = getAvailableMonths(transactions);
+  if (months.length > 0) return months[0];
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function formatMonthLabelFr(ym: string, short: boolean = false): string {
+  const match = ym.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return ym;
+  const year = match[1];
+  const mNum = parseInt(match[2], 10) - 1;
+  const list = short ? MONTH_SHORT_FR : MONTH_NAMES_FR;
+  return `${list[mNum] || match[2]} ${year}`;
+}
+
 export function filterTransactions(
   transactions: Transaction[],
   filters: FilterOptions
 ): Transaction[] {
+  const latestMonth =
+    filters.period === 'last3months' || filters.period === 'last6months'
+      ? getLatestTransactionMonth(transactions)
+      : '';
+
   return transactions.filter(tx => {
     // 1. Period Filter
     if (filters.period !== 'all') {
@@ -50,13 +92,14 @@ export function filterTransactions(
         if (filters.customStartDate && tx.date < filters.customStartDate) return false;
         if (filters.customEndDate && tx.date > filters.customEndDate) return false;
       } else if (filters.period === 'last3months') {
-        // Assume reference date is Aug 2026 (based on current dataset)
-        const threeMonthsAgo = '2026-06-01';
-        if (tx.date < threeMonthsAgo) return false;
+        const threeMonthsAgoYm = subtractMonthsFromYm(latestMonth, 2);
+        const startDate = `${threeMonthsAgoYm}-01`;
+        if (tx.date < startDate) return false;
       } else if (filters.period === 'last6months') {
-        const sixMonthsAgo = '2026-03-01';
-        if (tx.date < sixMonthsAgo) return false;
-      } else if (filters.period.startsWith('2026-')) {
+        const sixMonthsAgoYm = subtractMonthsFromYm(latestMonth, 5);
+        const startDate = `${sixMonthsAgoYm}-01`;
+        if (tx.date < startDate) return false;
+      } else if (/^\d{4}-\d{2}$/.test(filters.period)) {
         if (!tx.date.startsWith(filters.period)) return false;
       }
     }
@@ -85,8 +128,9 @@ export function filterTransactions(
       const matchDesc = (tx.rawDescription || '').toLowerCase().includes(q);
       const matchCat = tx.category.toLowerCase().includes(q);
       const matchSubCat = (tx.subCategory || '').toLowerCase().includes(q);
+      const matchNotes = (tx.notes || '').toLowerCase().includes(q);
       const matchAmount = tx.amount.toString().includes(q);
-      if (!matchLabel && !matchDesc && !matchCat && !matchSubCat && !matchAmount) {
+      if (!matchLabel && !matchDesc && !matchCat && !matchSubCat && !matchNotes && !matchAmount) {
         return false;
       }
     }
@@ -95,7 +139,7 @@ export function filterTransactions(
   }).sort((a, b) => {
     let comparison = 0;
     if (filters.sortBy === 'date') {
-      comparison = new Date(b.date).getTime() - new Date(a.date).getTime();
+      comparison = (b.date || '').localeCompare(a.date || '');
     } else if (filters.sortBy === 'amount') {
       comparison = Math.abs(b.amount) - Math.abs(a.amount);
     } else if (filters.sortBy === 'label') {
@@ -214,7 +258,7 @@ export function calculateMonthlyCashFlow(transactions: Transaction[]): MonthlyCa
   const monthMap = new Map<string, { income: number; expense: number }>();
 
   transactions.forEach(tx => {
-    if (!tx.date) return;
+    if (!tx.date || !/^\d{4}-\d{2}/.test(tx.date)) return;
     const monthKey = tx.date.substring(0, 7); // "YYYY-MM"
     const current = monthMap.get(monthKey) || { income: 0, expense: 0 };
     if (tx.amount > 0) {
@@ -253,7 +297,7 @@ export function calculateDailySpendingPacing(
   selectedMonth: string, // "YYYY-MM" or "all"
   monthlyBudget: number
 ) {
-  if (selectedMonth === 'all' || !selectedMonth.startsWith('202')) {
+  if (selectedMonth === 'all' || !/^\d{4}-\d{2}$/.test(selectedMonth)) {
     // Return aggregate spending by day of month
     const daysData: { day: number; spent: number; cumulative: number }[] = [];
     let cumulative = 0;

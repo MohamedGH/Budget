@@ -28,10 +28,29 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         currency: 'EUR',
         notes: action.payload.notes,
       };
+      const updatedTransactions = [newTx, ...state.transactions];
+      let nextFilters = state.filters;
+      if (/^\d{4}-\d{2}$/.test(state.filters.period) && !newTx.date.startsWith(state.filters.period)) {
+        nextFilters = { ...state.filters, period: 'all' };
+      } else if (
+        state.filters.period === 'custom' &&
+        ((state.filters.customStartDate && newTx.date < state.filters.customStartDate) ||
+          (state.filters.customEndDate && newTx.date > state.filters.customEndDate))
+      ) {
+        nextFilters = { ...state.filters, period: 'all' };
+      }
       return {
         ...state,
-        transactions: [newTx, ...state.transactions],
+        transactions: updatedTransactions,
+        filters: nextFilters,
         toastMessage: 'Nouvelle opération enregistrée',
+      };
+    }
+
+    case 'ADD_TRANSACTIONS': {
+      return {
+        ...state,
+        transactions: [...action.payload, ...state.transactions],
       };
     }
 

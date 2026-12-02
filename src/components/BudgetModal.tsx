@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Check, Sliders, Sparkles, RefreshCw } from 'lucide-react';
 import { BudgetCategory, Transaction } from '../types';
 import { formatCurrency } from '../utils/budgetCalculations';
@@ -26,6 +26,16 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
     });
     return map;
   });
+
+  useEffect(() => {
+    if (isOpen) {
+      const map: Record<string, number> = {};
+      categories.forEach((cat) => {
+        map[cat.id] = cat.monthlyLimit || 0;
+      });
+      setLimits(map);
+    }
+  }, [isOpen, categories]);
 
   if (!isOpen) return null;
 
@@ -147,7 +157,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
           {/* Category Limit Inputs */}
           <div className="space-y-3">
             {categories
-              .filter((c) => !['Allocations', 'Virements reçus'].includes(c.name))
+              .filter((c) => !['Allocations', 'Virements reçus', 'Remboursements'].includes(c.name))
               .map((cat) => {
                 const currentLimit = limits[cat.id] ?? cat.monthlyLimit ?? 0;
 

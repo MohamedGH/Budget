@@ -106,6 +106,30 @@ export const INITIAL_CATEGORIES: BudgetCategory[] = [
     isEssential: false,
   },
   {
+    id: 'cat-education',
+    name: 'Education et Famille',
+    color: '#0284c7', // Sky-600
+    monthlyLimit: 150,
+    iconName: 'GraduationCap',
+    isEssential: true,
+  },
+  {
+    id: 'cat-cadeaux-solidarite',
+    name: 'Cadeaux et solidarité',
+    color: '#d946ef', // Fuchsia-500
+    monthlyLimit: 100,
+    iconName: 'Gift',
+    isEssential: false,
+  },
+  {
+    id: 'cat-remboursements',
+    name: 'Remboursements',
+    color: '#22c55e', // Green-500
+    monthlyLimit: 0, // Income
+    iconName: 'ArrowDownLeft',
+    isEssential: false,
+  },
+  {
     id: 'cat-autres',
     name: 'Autres dépenses',
     color: '#94a3b8', // Gray

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Upload,
@@ -31,6 +31,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [replaceAll, setReplaceAll] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+
+  useEffect(() => {
+    if (!isOpen) {
+      setPastedText('');
+      setFileName('');
+      setParseResult(null);
+      setReplaceAll(false);
+      setErrorMsg('');
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -191,6 +201,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   onChange={(e) => {
                     if (e.target.files && e.target.files.length > 0) {
                       handleFile(e.target.files[0]);
+                      e.target.value = '';
                     }
                   }}
                 />

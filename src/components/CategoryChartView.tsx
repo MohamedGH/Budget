@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -35,12 +35,18 @@ import {
   Tag
 } from 'lucide-react';
 import { Transaction, BudgetCategory, CategorySpending } from '../types';
-import { formatCurrency, formatDate, MONTH_NAMES_FR } from '../utils/budgetCalculations';
+import {
+  formatCurrency,
+  formatDate,
+  formatMonthLabelFr,
+  getAvailableMonths,
+} from '../utils/budgetCalculations';
 import { CategoryIcon, getCategoryColor } from './CategoryIcon';
 
 interface CategoryChartViewProps {
   categories: BudgetCategory[];
   transactions: Transaction[];
+  allTransactions?: Transaction[];
   categoriesSpending: CategorySpending[];
   initialCategoryName?: string;
   onOpenAddTx: () => void;
@@ -51,6 +57,7 @@ interface CategoryChartViewProps {
 export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
   categories,
   transactions,
+  allTransactions,
   categoriesSpending,
   initialCategoryName = 'Travaux',
   onOpenAddTx,
@@ -64,6 +71,12 @@ export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
     }
     return categories.length > 0 ? categories[0].name : 'Travaux';
   });
+
+  useEffect(() => {
+    if (initialCategoryName && categories.some(c => c.name.toLowerCase() === initialCategoryName.toLowerCase())) {
+      setSelectedCategoryName(initialCategoryName);
+    }
+  }, [initialCategoryName, categories]);
 
   const selectedCategoryObj = useMemo(() => {
     return categories.find(c => c.name.toLowerCase() === selectedCategoryName.toLowerCase()) || categories[0];
@@ -83,20 +96,26 @@ export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
     );
   }, [categoriesSpending, selectedCategoryName, selectedCategoryObj]);
 
-  // Transactions for this category
+  // Transactions for this category (period-filtered for KPIs/table/subcategories)
   const categoryTransactions = useMemo(() => {
     return transactions.filter(t => t.category.toLowerCase() === selectedCategoryName.toLowerCase());
   }, [transactions, selectedCategoryName]);
 
-  // 1. Monthly History for this specific category
+  // Full history transactions for multi-month trend chart
+  const historySource = allTransactions || transactions;
+  const allCategoryTransactions = useMemo(() => {
+    return historySource.filter(t => t.category.toLowerCase() === selectedCategoryName.toLowerCase());
+  }, [historySource, selectedCategoryName]);
+
+  // 1. Monthly History for this specific category (dynamically covers all months present in data)
   const monthlyCategoryData = useMemo(() => {
     const monthMap = new Map<string, number>();
 
-    // Init months
-    const allMonths = ['2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08'];
+    const allMonths = getAvailableMonths(historySource).slice().reverse();
     allMonths.forEach(m => monthMap.set(m, 0));
 
-    categoryTransactions.forEach(tx => {
+    allCategoryTransactions.forEach(tx => {
+      if (!tx.date || !/^\d{4}-\d{2}/.test(tx.date)) return;
       const ym = tx.date.substring(0, 7);
       if (tx.amount < 0) {
         const current = monthMap.get(ym) || 0;
@@ -107,17 +126,16 @@ export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
     const budgetLimit = selectedCategoryObj?.monthlyLimit || 0;
 
     return allMonths.map(ym => {
-      const monthNum = parseInt(ym.split('-')[1], 10) - 1;
       const spent = monthMap.get(ym) || 0;
       return {
         monthKey: ym,
-        monthLabel: `${MONTH_NAMES_FR[monthNum]}`,
+        monthLabel: formatMonthLabelFr(ym, true),
         spent: Number(spent.toFixed(2)),
         budget: budgetLimit,
         variance: budgetLimit > 0 ? Number((budgetLimit - spent).toFixed(2)) : 0,
       };
     });
-  }, [categoryTransactions, selectedCategoryObj]);
+  }, [historySource, allCategoryTransactions, selectedCategoryObj]);
 
   // 2. Subcategories Breakdown Pie data
   const subCategoryPieData = useMemo(() => {

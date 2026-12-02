@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Search,
   CheckCircle2,
@@ -56,9 +56,24 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const itemsPerPage = 20;
 
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filters.period, filters.category, filters.type, filters.search, filters.reconciledStatus, filters.customStartDate, filters.customEndDate]);
+
+  // Prune selection IDs that are no longer in the visible transactions list
+  const visibleIdSet = useMemo(() => new Set(transactions.map(t => t.id)), [transactions]);
+  const activeSelectedIds = useMemo(() => {
+    const next = new Set<string>();
+    selectedIds.forEach(id => {
+      if (visibleIdSet.has(id)) next.add(id);
+    });
+    return next;
+  }, [selectedIds, visibleIdSet]);
+
   // Toggle selection
   const toggleSelectAll = () => {
-    if (selectedIds.size === transactions.length) {
+    if (activeSelectedIds.size === transactions.length) {
       setSelectedIds(new Set());
     } else {
       setSelectedIds(new Set(transactions.map(t => t.id)));
@@ -66,7 +81,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   };
 
   const toggleSelectOne = (id: string) => {
-    const next = new Set(selectedIds);
+    const next = new Set(activeSelectedIds);
     if (next.has(id)) {
       next.delete(id);
     } else {
@@ -83,7 +98,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     validPage * itemsPerPage
   );
 
-  const selectedCount = selectedIds.size;
+  const selectedCount = activeSelectedIds.size;
   const isAllSelected = transactions.length > 0 && selectedCount === transactions.length;
 
   return (
@@ -163,6 +178,10 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                     {cat.name}
                   </option>
                 ))}
+                {filters.category !== 'all' &&
+                  !allCategories.some(cat => cat.name === filters.category) && (
+                    <option value={filters.category}>{filters.category}</option>
+                  )}
               </select>
             </div>
 
@@ -211,7 +230,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 <button
                   id="btn-batch-change-category"
                   onClick={() => {
-                    const toCategorize = transactions.filter(t => selectedIds.has(t.id));
+                    const toCategorize = transactions.filter(t => activeSelectedIds.has(t.id));
                     onBatchCategorize(toCategorize);
                   }}
                   className="px-2.5 py-1 bg-blue-600 text-white rounded font-medium hover:bg-blue-700 transition-colors flex items-center gap-1 cursor-pointer shadow-xs"
@@ -222,7 +241,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               )}
               <button
                 onClick={() => {
-                  onBatchPoint(Array.from(selectedIds), true);
+                  onBatchPoint(Array.from(activeSelectedIds), true);
                   setSelectedIds(new Set());
                 }}
                 className="px-2.5 py-1 bg-white text-blue-700 border border-blue-300 rounded font-medium hover:bg-blue-100/60 transition-colors cursor-pointer"
@@ -231,7 +250,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               </button>
               <button
                 onClick={() => {
-                  const toExport = transactions.filter(t => selectedIds.has(t.id));
+                  const toExport = transactions.filter(t => activeSelectedIds.has(t.id));
                   onExportSelected(toExport);
                 }}
                 className="px-2.5 py-1 bg-white text-slate-700 border border-slate-300 rounded font-medium hover:bg-slate-100 transition-colors flex items-center gap-1 cursor-pointer"
@@ -242,7 +261,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               <button
                 onClick={() => {
                   if (window.confirm(`Supprimer les ${selectedCount} opérations sélectionnées ?`)) {
-                    onBatchDelete(Array.from(selectedIds));
+                    onBatchDelete(Array.from(activeSelectedIds));
                     setSelectedIds(new Set());
                   }
                 }}
@@ -304,7 +323,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               </tr>
             ) : (
               displayedTransactions.map(tx => {
-                const isSelected = selectedIds.has(tx.id);
+                const isSelected = activeSelectedIds.has(tx.id);
                 const isIncome = tx.amount >= 0;
                 const catColor = getCategoryColor(tx.category);
 

@@ -38,8 +38,12 @@ function AppContent() {
     financialStats,
     categoriesSpending,
     monthlyCashFlow,
+    availableMonths,
+    latestMonth,
     periodLabel,
+    setTransactions,
     addTransaction,
+    addTransactions,
     updateTransaction,
     deleteTransaction,
     togglePointed,
@@ -88,13 +92,15 @@ function AppContent() {
 
   const handleImportSuccess = (imported: Transaction[], replaceAll: boolean) => {
     if (replaceAll) {
-      state.transactions = imported;
+      setTransactions(imported);
       showToast(`${imported.length} opérations importées (remplacement total)`);
     } else {
       // Merge unique
       const existingKeys = new Set(state.transactions.map(t => `${t.date}_${t.label}_${t.amount}`));
       const newItems = imported.filter(t => !existingKeys.has(`${t.date}_${t.label}_${t.amount}`));
-      newItems.forEach(tx => addTransaction(tx));
+      if (newItems.length > 0) {
+        addTransactions(newItems);
+      }
       showToast(`${newItems.length} nouvelles opérations ajoutées (${imported.length - newItems.length} doublons ignorés)`);
     }
   };
@@ -119,6 +125,13 @@ function AppContent() {
       <Header
         period={state.filters.period}
         onPeriodChange={(p: PeriodFilter) => setPeriod(p)}
+        availableMonths={availableMonths}
+        latestMonth={latestMonth}
+        customStartDate={state.filters.customStartDate}
+        customEndDate={state.filters.customEndDate}
+        onCustomDateChange={(start, end) =>
+          setFilters({ customStartDate: start, customEndDate: end })
+        }
         onOpenImport={() => setIsImportOpen(true)}
         onOpenExport={() => setIsExportOpen(true)}
         onOpenAddTx={() => {
@@ -127,7 +140,7 @@ function AppContent() {
         }}
         onOpenBudgets={() => setIsBudgetsOpen(true)}
         onResetData={() => {
-          if (window.confirm('Voulez-vous recharger le relevé bancaire initial de démonstration (Fév - Août 2026) avec la catégorie Travaux ?')) {
+          if (window.confirm('Voulez-vous recharger le relevé bancaire initial de démonstration avec la catégorie Travaux ?')) {
             resetToDemoData();
           }
         }}
@@ -318,7 +331,8 @@ function AppContent() {
         {currentRoute === 'category-chart' && (
           <CategoryChartView
             categories={state.categories}
-            transactions={state.transactions}
+            transactions={filteredTransactions}
+            allTransactions={state.transactions}
             categoriesSpending={categoriesSpending}
             initialCategoryName={activeCategoryForChart}
             onOpenAddTx={() => {

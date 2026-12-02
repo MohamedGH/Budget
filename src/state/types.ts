@@ -20,6 +20,7 @@ export const INITIAL_FILTERS: FilterOptions = {
 export type AppAction =
   | { type: 'SET_TRANSACTIONS'; payload: Transaction[] }
   | { type: 'ADD_TRANSACTION'; payload: Partial<Transaction> }
+  | { type: 'ADD_TRANSACTIONS'; payload: Transaction[] }
   | { type: 'UPDATE_TRANSACTION'; payload: Partial<Transaction> & { id: string } }
   | { type: 'DELETE_TRANSACTION'; payload: { id: string } }
   | { type: 'TOGGLE_POINTED'; payload: { id: string } }

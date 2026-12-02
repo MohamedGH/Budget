@@ -18,10 +18,16 @@ import {
 } from 'lucide-react';
 import { PeriodFilter } from '../types';
 import { AppRoute } from '../router/types';
+import { formatMonthLabelFr, subtractMonthsFromYm } from '../utils/budgetCalculations';
 
 interface HeaderProps {
   period: PeriodFilter;
   onPeriodChange: (p: PeriodFilter) => void;
+  availableMonths: string[];
+  latestMonth: string;
+  customStartDate?: string;
+  customEndDate?: string;
+  onCustomDateChange?: (start?: string, end?: string) => void;
   onOpenImport: () => void;
   onOpenExport: () => void;
   onOpenAddTx: () => void;
@@ -35,6 +41,11 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   period,
   onPeriodChange,
+  availableMonths,
+  latestMonth,
+  customStartDate,
+  customEndDate,
+  onCustomDateChange,
   onOpenImport,
   onOpenExport,
   onOpenAddTx,
@@ -44,6 +55,20 @@ export const Header: React.FC<HeaderProps> = ({
   onViewChange,
   totalTransactionsCount,
 }) => {
+  const oldestMonth = availableMonths.length > 0 ? availableMonths[availableMonths.length - 1] : '';
+  const newestMonth = availableMonths.length > 0 ? availableMonths[0] : '';
+  const allRangeLabel =
+    oldestMonth && newestMonth && oldestMonth !== newestMonth
+      ? `${formatMonthLabelFr(oldestMonth, true)} - ${formatMonthLabelFr(newestMonth, true)}`
+      : newestMonth
+      ? formatMonthLabelFr(newestMonth)
+      : 'Historique complet';
+  const last3Label = `${formatMonthLabelFr(subtractMonthsFromYm(latestMonth, 2), true)} - ${formatMonthLabelFr(latestMonth, true)}`;
+  const last6Label = `${formatMonthLabelFr(subtractMonthsFromYm(latestMonth, 5), true)} - ${formatMonthLabelFr(latestMonth, true)}`;
+  const monthOptions =
+    /^\d{4}-\d{2}$/.test(period) && !availableMonths.includes(period)
+      ? [period, ...availableMonths].sort((a, b) => b.localeCompare(a))
+      : availableMonths;
   return (
     <>
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
@@ -225,7 +250,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             {/* Period selector */}
-            <div className="flex items-center gap-2 self-start lg:self-auto">
+            <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
               <div className="flex items-center gap-1.5 text-xs text-slate-500">
                 <Calendar className="w-3.5 h-3.5 text-slate-400" />
                 <span className="font-medium">Période:</span>
@@ -236,17 +261,36 @@ export const Header: React.FC<HeaderProps> = ({
                 onChange={e => onPeriodChange(e.target.value as PeriodFilter)}
                 className="text-xs bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer shadow-2xs"
               >
-                <option value="all">Toutes les opérations (2026)</option>
-                <option value="2026-08">Août 2026</option>
-                <option value="2026-07">Juillet 2026</option>
-                <option value="2026-06">Juin 2026</option>
-                <option value="2026-05">Mai 2026</option>
-                <option value="2026-04">Avril 2026</option>
-                <option value="2026-03">Mars 2026</option>
-                <option value="2026-02">Février 2026</option>
-                <option value="last3months">Derniers 3 mois (Juin - Août 2026)</option>
-                <option value="last6months">Derniers 6 mois (Mar - Août 2026)</option>
+                <option value="all">Toutes les opérations ({allRangeLabel})</option>
+                {monthOptions.map(ym => (
+                  <option key={ym} value={ym}>
+                    {formatMonthLabelFr(ym)}
+                  </option>
+                ))}
+                <option value="last3months">Derniers 3 mois ({last3Label})</option>
+                <option value="last6months">Derniers 6 mois ({last6Label})</option>
+                <option value="custom">Période personnalisée...</option>
               </select>
+
+              {period === 'custom' && onCustomDateChange && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  <input
+                    type="date"
+                    aria-label="Date de début"
+                    value={customStartDate || ''}
+                    onChange={e => onCustomDateChange(e.target.value || undefined, customEndDate)}
+                    className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-slate-400">→</span>
+                  <input
+                    type="date"
+                    aria-label="Date de fin"
+                    value={customEndDate || ''}
+                    onChange={e => onCustomDateChange(customStartDate, e.target.value || undefined)}
+                    className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>

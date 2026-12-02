@@ -8,6 +8,8 @@ import {
   calculateBudgetVarianceList,
   filterTransactions,
   formatCurrency,
+  getAvailableMonths,
+  getLatestTransactionMonth,
 } from '../utils/budgetCalculations';
 import { appReducer, INITIAL_FILTERS } from '../state/reducer';
 import { AppState } from '../state/types';
@@ -410,6 +412,147 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
 
     suites.push({
       suiteName: '6. Gestionnaire d\'Erreurs & Robustesse Fonctionnelle',
+      passed: tests.every(t => t.passed),
+      tests,
+      totalPassed: tests.filter(t => t.passed).length,
+      totalFailed: tests.filter(t => !t.passed).length,
+      durationMs: performance.now() - suiteStart,
+    });
+  }
+
+  // =========================================================================
+  // SUITE 7: Virements Émis / Reçus, Périodes Récentes & Import CSV
+  // =========================================================================
+  {
+    const suiteStart = performance.now();
+    const tests: TestCaseResult[] = [];
+
+    // Test 7.1: Classification correcte des virements émis vs reçus
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const virEmis1 = guessCategory('VIR EMIS POUR: SAMI GHALLEB');
+        expect(virEmis1.category === 'Virements émis', 'VIR EMIS POUR doit être classé dans "Virements émis"');
+
+        const virEmisMotifRemb = guessCategory(
+          'VIR EMIS POUR: SAMI GHALLEB',
+          'VIR EUROPEEN EMIS POUR: SAMI GHALLEB MOTIF: Remboursement vacances',
+          -150
+        );
+        expect(
+          virEmisMotifRemb.category === 'Virements émis',
+          'VIR EUROPEEN EMIS avec MOTIF Remboursement doit être classé dans "Virements émis"'
+        );
+
+        const virAccent = guessCategory('Virement émis loyer', '', -800);
+        expect(virAccent.category === 'Virements émis', 'Virement émis accentué doit être classé dans "Virements émis"');
+
+        const virRecu = guessCategory('VIR RECU DE: EMPLOYEUR', 'VIR INST RECU SALAIRE', 2200);
+        expect(virRecu.category === 'Virements reçus', 'VIR RECU positif doit être classé dans "Virements reçus"');
+
+        const parsedCsv = parseBankStatement(
+          'Date,Libellé,Catégorie,Montant\n01/12/2026,"VIR EMIS POUR: LOYER","Virements reçus",-850.00'
+        ).transactions;
+        expect(
+          parsedCsv.length === 1 && parsedCsv[0].category === 'Virements émis',
+          'Un virement émis négatif mal étiqueté "Virements reçus" dans le CSV doit être corrigé en "Virements émis"'
+        );
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Classification fiable des virements émis (y compris motif remboursement et correction de sens)',
+        category: 'Catégorisation & Import',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 5,
+      });
+    }
+
+    // Test 7.2: Prise en compte dynamique des données récentes dans les filtres de période
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const recentTxList: Transaction[] = [
+          { id: 'r1', date: '2026-07-15', label: 'Ancien achat', category: 'Vie quotidienne', amount: -40, isPointed: true, currency: 'EUR' },
+          { id: 'r2', date: '2026-10-10', label: 'Facture Octobre', category: 'Logement', amount: -100, isPointed: true, currency: 'EUR' },
+          { id: 'r3', date: '2026-12-01', label: 'Course Décembre', category: 'Vie quotidienne', amount: -65, isPointed: false, currency: 'EUR' },
+        ];
+
+        const months = getAvailableMonths(recentTxList);
+        expect(months[0] === '2026-12' && months.includes('2026-10'), 'getAvailableMonths doit inclure 2026-12 en premier');
+        expect(getLatestTransactionMonth(recentTxList) === '2026-12', 'Le dernier mois disponible doit être 2026-12');
+
+        const decOnly = filterTransactions(recentTxList, { ...INITIAL_FILTERS, period: '2026-12' });
+        expect(decOnly.length === 1 && decOnly[0].id === 'r3', 'Le filtre spécifique 2026-12 doit retourner l\'opération récente');
+
+        const last3 = filterTransactions(recentTxList, { ...INITIAL_FILTERS, period: 'last3months' });
+        expect(
+          last3.some(t => t.id === 'r3') && last3.some(t => t.id === 'r2') && !last3.some(t => t.id === 'r1'),
+          'last3months doit se baser sur le mois le plus récent (2026-10 à 2026-12)'
+        );
+
+        const stateWithOldMonth: AppState = {
+          transactions: [recentTxList[0]],
+          categories: INITIAL_CATEGORIES,
+          filters: { ...INITIAL_FILTERS, period: '2026-07' },
+          toastMessage: null,
+        };
+        const afterAdd = appReducer(stateWithOldMonth, {
+          type: 'ADD_TRANSACTION',
+          payload: recentTxList[2],
+        });
+        expect(
+          afterAdd.filters.period === 'all',
+          'L\'ajout d\'une opération hors du mois filtré doit basculer la période sur "all" pour rester visible'
+        );
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Filtre de période dynamique incluant les mois récents (2026-12) et réinitialisation lors d\'ajout',
+        category: 'Périodes & Filtres',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 6,
+      });
+    }
+
+    // Test 7.3: Parsing CSV avec champs entre guillemets contenant des espaces et colonne Solde
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const csv = 'Date,Libellé,Catégorie,Montant,Solde\n01/12/2026,"CARTE X0374 BOULANGERIE PAUL",Alimentation,-12.50,1540.00';
+        const parsed = parseBankStatement(csv).transactions;
+        expect(parsed.length === 1, 'Le parser CSV doit extraire 1 opération');
+        expect(parsed[0].date === '2026-12-01', 'La date doit être normalisée en 2026-12-01');
+        expect(parsed[0].amount === -12.5, 'Le montant (-12.50) doit être priorisé sur le Solde (1540.00)');
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Parser CSV RFC avec guillemets, espaces et distinction Montant / Solde',
+        category: 'Catégorisation & Import',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 3,
+      });
+    }
+
+    suites.push({
+      suiteName: '7. Correction Virements Émis, Périodes Récentes & CSV',
       passed: tests.every(t => t.passed),
       tests,
       totalPassed: tests.filter(t => t.passed).length,
