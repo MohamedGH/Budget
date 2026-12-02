@@ -202,6 +202,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         tablePage: Math.max(1, action.payload),
       };
 
+    case 'SET_GROUP_BY_MERCHANT':
+      return {
+        ...state,
+        groupByMerchant: action.payload,
+        tablePage: 1,
+      };
+
     case 'RESET_DATA':
       return {
         ...state,

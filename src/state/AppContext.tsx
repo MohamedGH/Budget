@@ -21,6 +21,7 @@ const STORAGE_KEY_CATEGORIES = 'budgetcraft_categories_v3';
 const STORAGE_KEY_FILTERS = 'budgetcraft_filters_v3';
 const STORAGE_KEY_COLUMN_WIDTHS = 'budgetcraft_column_widths_v3';
 const STORAGE_KEY_TABLE_PAGE = 'budgetcraft_table_page_v3';
+const STORAGE_KEY_GROUP_MERCHANT = 'budgetcraft_group_merchant_v3';
 
 interface AppContextValue {
   state: AppState;
@@ -58,6 +59,7 @@ interface AppContextValue {
   setColumnWidths: (widths: Partial<ColumnWidths>) => void;
   resetColumnWidths: () => void;
   setTablePage: (page: number) => void;
+  setGroupByMerchant: (grouped: boolean) => void;
   resetToDemoData: () => void;
   showToast: (msg: string) => void;
 }
@@ -119,6 +121,7 @@ function getInitialState(): AppState {
   let initialFilters: FilterOptions = INITIAL_FILTERS;
   let initialColumnWidths: ColumnWidths = DEFAULT_COLUMN_WIDTHS;
   let initialTablePage = 1;
+  let initialGroupByMerchant = false;
 
   if (typeof window !== 'undefined') {
     const savedFilters = localStorage.getItem(STORAGE_KEY_FILTERS);
@@ -153,6 +156,11 @@ function getInitialState(): AppState {
         initialTablePage = num;
       }
     }
+
+    const savedGroupMerchant = localStorage.getItem(STORAGE_KEY_GROUP_MERCHANT);
+    if (savedGroupMerchant === 'true') {
+      initialGroupByMerchant = true;
+    }
   }
 
   return {
@@ -161,6 +169,7 @@ function getInitialState(): AppState {
     filters: initialFilters,
     columnWidths: initialColumnWidths,
     tablePage: initialTablePage,
+    groupByMerchant: initialGroupByMerchant,
     toastMessage: null,
   };
 }
@@ -212,6 +221,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       errorManager.report(err instanceof Error ? err : 'LocalStorage write error', 'warning');
     }
   }, [state.tablePage]);
+
+  // Sync groupByMerchant to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_GROUP_MERCHANT, String(state.groupByMerchant));
+    } catch (err) {
+      errorManager.report(err instanceof Error ? err : 'LocalStorage write error', 'warning');
+    }
+  }, [state.groupByMerchant]);
 
   // Auto-hide toast after 3.5s
   useEffect(() => {
@@ -376,6 +394,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     dispatch({ type: 'SET_TABLE_PAGE', payload: page });
   };
 
+  const setGroupByMerchant = (grouped: boolean) => {
+    dispatch({ type: 'SET_GROUP_BY_MERCHANT', payload: grouped });
+  };
+
   const resetToDemoData = () => {
     const parsed = parseBankStatement(RAW_SAMPLE_STATEMENT);
     dispatch({
@@ -421,6 +443,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setColumnWidths,
         resetColumnWidths,
         setTablePage,
+        setGroupByMerchant,
         resetToDemoData,
         showToast,
       }}

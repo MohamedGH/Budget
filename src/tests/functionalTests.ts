@@ -12,6 +12,10 @@ import {
   getLatestTransactionMonth,
   detectOperationType,
   getSimilarTransactions,
+  extractMerchantName,
+  aggregateTransactionsByMerchant,
+  calculateTopPayees,
+  computeCategoryMerchantAnalytics,
 } from '../utils/budgetCalculations';
 import { appReducer, INITIAL_FILTERS } from '../state/reducer';
 import { AppState, DEFAULT_COLUMN_WIDTHS } from '../state/types';
@@ -144,6 +148,7 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
           filters: INITIAL_FILTERS,
           columnWidths: DEFAULT_COLUMN_WIDTHS,
           tablePage: 1,
+          groupByMerchant: false,
           toastMessage: null,
         };
 
@@ -210,6 +215,7 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
           filters: INITIAL_FILTERS,
           columnWidths: DEFAULT_COLUMN_WIDTHS,
           tablePage: 1,
+          groupByMerchant: false,
           toastMessage: null,
         };
 
@@ -510,6 +516,7 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
           filters: { ...INITIAL_FILTERS, period: '2026-07' },
           columnWidths: DEFAULT_COLUMN_WIDTHS,
           tablePage: 1,
+          groupByMerchant: false,
           toastMessage: null,
         };
         const afterAdd = appReducer(stateWithOldMonth, {
@@ -632,6 +639,7 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
           filters: INITIAL_FILTERS,
           columnWidths: DEFAULT_COLUMN_WIDTHS,
           tablePage: 1,
+          groupByMerchant: false,
           toastMessage: null,
         };
 
@@ -724,6 +732,85 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
         message: msg,
         durationMs: performance.now() - tStart,
         assertionsCount: 1,
+      });
+    }
+
+    // Test 8.5: Agglomération des opérations selon l'enseigne
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const merchantTxs: Transaction[] = [
+          { id: 'm1', date: '2026-07-04', label: 'CARTE X0374 04/07 ADEO*LEROY MERLIN', category: 'Travaux', amount: -100, isPointed: true, currency: 'EUR' },
+          { id: 'm2', date: '2026-06-29', label: 'CARTE X0374 29/06 ADEO*LEROY MERLIN', category: 'Vie quotidienne', amount: -50, isPointed: false, currency: 'EUR' },
+          { id: 'm3', date: '2026-06-28', label: 'CARTE X0374 28/06 AUCHAN 0023M', category: 'Vie quotidienne', amount: -40, isPointed: true, currency: 'EUR' },
+          { id: 'm4', date: '2026-06-20', label: 'CARTE X0374 20/06 AUCHAN 0023M', category: 'Vie quotidienne', amount: -20, isPointed: true, currency: 'EUR' },
+        ];
+
+        expect(extractMerchantName(merchantTxs[0]) === 'Leroy Merlin', 'ADEO*LEROY MERLIN doit extraire "Leroy Merlin"');
+        expect(extractMerchantName(merchantTxs[2]) === 'Auchan', 'AUCHAN 0023M doit extraire "Auchan"');
+
+        const grouped = aggregateTransactionsByMerchant(merchantTxs, 'amount');
+        expect(grouped.length === 2, 'Les 4 opérations doivent être agglomérées en 2 enseignes');
+        expect(grouped[0].merchantName === 'Leroy Merlin' && grouped[0].totalAmount === -150 && grouped[0].count === 2, 'Leroy Merlin doit cumuler -150€ sur 2 opérations');
+        expect(grouped[0].isMixedCategories === true, 'Leroy Merlin doit détecter les catégories mixtes');
+        expect(grouped[1].merchantName === 'Auchan' && grouped[1].totalAmount === -60 && grouped[1].pointedCount === 2, 'Auchan doit cumuler -60€ avec 2 opérations pointées');
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Agglomération des opérations par enseigne (cumuls, moyenne, catégories mixtes)',
+        category: 'Agglomération Enseigne',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 6,
+      });
+    }
+
+    // Test 8.6: Top enseignes & calcul KPI/Graph par catégorie, sous-catégorie (Alimentation) et enseigne
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const sample: Transaction[] = [
+          { id: 'c1', date: '2026-07-04', label: 'CARTE X0374 04/07 AUCHAN 0023M', category: 'Vie quotidienne', subCategory: 'Alimentation', amount: -50, isPointed: true, currency: 'EUR' },
+          { id: 'c2', date: '2026-06-20', label: 'CARTE X0374 20/06 AUCHAN 0023M', category: 'Vie quotidienne', subCategory: 'Alimentation', amount: -30, isPointed: true, currency: 'EUR' },
+          { id: 'c3', date: '2026-06-15', label: 'CARTE X0374 15/06 COMPTOIR BOUCHER', category: 'Vie quotidienne', subCategory: 'Alimentation', amount: -20, isPointed: false, currency: 'EUR' },
+          { id: 'c4', date: '2026-06-14', label: 'CARTE X0374 14/06 ADEO*LEROY MERLIN', category: 'Vie quotidienne', subCategory: 'Bricolage et jardinage', amount: -100, isPointed: true, currency: 'EUR' },
+        ];
+
+        const topPayees = calculateTopPayees(sample, 5);
+        expect(topPayees.length === 3, 'calculateTopPayees doit agréger en 3 enseignes distinctes');
+        expect(topPayees[0].name === 'Leroy Merlin' && topPayees[0].amount === 100, 'Leroy Merlin doit être #1 avec 100€');
+        expect(topPayees[1].name === 'Auchan' && topPayees[1].amount === 80 && topPayees[1].count === 2, 'Auchan doit cumuler 80€ sur 2 achats');
+
+        // Drill-down sur sous-catégorie "Alimentation"
+        const alimRes = computeCategoryMerchantAnalytics(sample, 'Vie quotidienne', 'Alimentation', null);
+        expect(alimRes.scopedTransactions.length === 3, 'Alimentation doit contenir 3 opérations');
+        expect(alimRes.merchantBreakdown.length === 2, 'Alimentation doit compter 2 enseignes (Auchan, Comptoir Boucher)');
+        expect(alimRes.kpis.totalSpent === 100, 'Le total dépensé Alimentation doit être 100€');
+        expect(alimRes.kpis.distinctMerchantsCount === 2, 'KPI distinctMerchantsCount doit valoir 2 pour Alimentation');
+        expect(alimRes.kpis.topMerchant?.name === 'Auchan' && alimRes.kpis.topMerchant?.sharePercent === 80, 'Auchan doit représenter 80% de Alimentation');
+
+        // Drill-down sur enseigne "Auchan" à l'intérieur d'Alimentation
+        const auchanAlim = computeCategoryMerchantAnalytics(sample, 'Vie quotidienne', 'Alimentation', 'Auchan');
+        expect(auchanAlim.scopedTransactions.length === 2, 'Auchan dans Alimentation doit filtrer 2 opérations');
+        expect(auchanAlim.kpis.totalSpent === 80 && auchanAlim.kpis.avgTicket === 40, 'Auchan doit afficher 80€ total et 40€ de panier moyen');
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'KPIs & graphiques par enseigne pour une catégorie et sous-catégorie (ex: Alimentation)',
+        category: 'Enseignes & Catégories',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 10,
       });
     }
 

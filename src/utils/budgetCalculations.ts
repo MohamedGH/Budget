@@ -10,6 +10,7 @@ import {
   BudgetVarianceData,
   FixedVsVariableData,
   OperationType,
+  MerchantAggregate,
 } from '../types';
 
 export const OPERATION_TYPE_OPTIONS: { value: OperationType; label: string; shortLabel: string }[] = [
@@ -125,6 +126,157 @@ export function getSimilarTransactions(
     if (tx.id === targetTx.id) return false;
     const otherSig = normalizeOperationSignature(tx.label);
     return otherSig === sig || (sig.length >= 6 && (otherSig.includes(sig) || sig.includes(otherSig)));
+  });
+}
+
+function toTitleCaseMerchant(str: string): string {
+  const lowerWords = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'et', 'en', 'au', 'aux', 'pour']);
+  return str
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, idx) => {
+      if (/^(SFR|CAF|DAB|SNCF|EDF|LBI)$/i.test(word)) return word.toUpperCase();
+      const lower = word.toLowerCase();
+      if (idx > 0 && lowerWords.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+export function extractMerchantName(txOrLabel: Transaction | string): string {
+  const rawLabel = typeof txOrLabel === 'string' ? txOrLabel : txOrLabel.label || '';
+  const upper = rawLabel.toUpperCase().trim();
+
+  if (!upper) return 'Opération sans libellé';
+
+  // Known frequent bank merchants & clear canonical enseigne names
+  if (upper.includes('LEROY MERLIN')) return 'Leroy Merlin';
+  if (upper.includes('AUCHAN')) return 'Auchan';
+  if (upper.includes('CARREFOUR')) return 'Carrefour';
+  if (upper.includes('LECLERC')) return 'E.Leclerc';
+  if (upper.includes('LIDL')) return 'Lidl';
+  if (upper.includes('MONOPRIX')) return 'Monoprix';
+  if (upper.includes('CASTORAMA')) return 'Castorama';
+  if (upper.includes('BRICOMARCHE')) return 'Bricomarché';
+  if (upper.includes('RELAIS LEZENNES')) return 'Relais Lezennes';
+  if (upper.includes('RELAIS LILLE DOREZ')) return 'Relais Lille Dorez';
+  if (upper.includes('STATIONNEM HOROD')) return 'Stationnement Horodateur';
+  if (upper.includes('RETRAIT DAB') || upper.includes('CASH SERVICES') || upper.includes('DISTRIBUTEUR')) {
+    return 'Retrait DAB / Cash Services';
+  }
+  if (upper.includes('WEB AMENDE')) return 'Web Amende (Contraventions)';
+  if (/\bSFR\b/.test(upper)) return 'SFR';
+  if (upper.includes('COMPTOIR BOUCHER')) return 'Comptoir Boucher';
+  if (upper.includes('A.D. MARKET') || upper.includes('AD MARKET')) return 'A.D. Market';
+  if (upper.includes('ILEVIA')) return 'Ilevia';
+  if (upper.includes('NORAUTO')) return 'Norauto';
+  if (upper.includes('DOCTO CAR')) return 'Docto Car';
+  if (upper.includes('CHEZ BOUALEM')) return 'Chez Boualem';
+  if (upper.includes('FORF P.STAT')) return 'Forfait Stationnement';
+  if (upper.includes('PAIRIDAIZA')) return 'Pairi Daiza';
+  if (upper.includes('NOUVELAIR')) return 'Nouvelair';
+  if (upper.includes('OPODO')) return 'Opodo';
+  if (upper.includes('TUNISAIR')) return 'Tunisair';
+  if (upper.includes('CAF DU NORD')) return 'CAF du Nord';
+  if (upper.includes('TENUE DE COMPTE')) return 'Tenue de compte (Banque)';
+  if (upper.includes('FRAIS PAIEMENT HORS ZONE EURO')) return 'Frais hors zone euro';
+
+  // Transfers: extract counterparty after DE: or POUR:
+  const transferMatch = rawLabel.match(/\b(?:DE|POUR)\s*:\s*(.+?)(?=\s+(?:DATE|MOTIF|REF|PROVENANCE|ID|MANDAT)\s*:|$)/i);
+  if (transferMatch && transferMatch[1]) {
+    const party = transferMatch[1].replace(/\s+/g, ' ').trim();
+    if (party.length >= 2) {
+      return toTitleCaseMerchant(party);
+    }
+  }
+
+  // Generic card & merchant cleanup
+  let cleaned = rawLabel
+    .replace(/^CARTE\s+X\d+\s*/i, '')
+    .replace(/^\d{2}\/\d{2}(?:\/\d{2,4})?\s+/, '')
+    .replace(/^(?:ADEO|QTO|PAYPAL|SUMUP|SQ|AMZ)\s*\*\s*/i, '')
+    .replace(/\bCOMMERCE\s+ELECTRONIQUE\b/gi, '')
+    .replace(/\bD:\d+\b.*$/i, '')
+    .replace(/\b\d+[,.]\d+\s*(?:EUR|TND|USD|GBP)\b.*$/i, '')
+    .replace(/\s+\d{2,5}[A-Z]?$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) cleaned = rawLabel.trim();
+  return toTitleCaseMerchant(cleaned);
+}
+
+export function aggregateTransactionsByMerchant(
+  transactions: Transaction[],
+  sortBy: 'amount' | 'count' | 'name' = 'amount'
+): MerchantAggregate[] {
+  const map = new Map<string, { merchantName: string; transactions: Transaction[] }>();
+
+  transactions.forEach(tx => {
+    const merchantName = extractMerchantName(tx);
+    const key = merchantName.toLowerCase();
+    const existing = map.get(key);
+    if (existing) {
+      existing.transactions.push(tx);
+    } else {
+      map.set(key, { merchantName, transactions: [tx] });
+    }
+  });
+
+  const groups: MerchantAggregate[] = Array.from(map.entries()).map(([merchantKey, entry]) => {
+    const txs = entry.transactions;
+    let totalAmount = 0;
+    let totalExpense = 0;
+    let totalIncome = 0;
+    let minDate = txs[0]?.date || '';
+    let maxDate = txs[0]?.date || '';
+    let pointedCount = 0;
+    const catCountMap = new Map<string, number>();
+
+    txs.forEach(tx => {
+      totalAmount += tx.amount;
+      if (tx.amount < 0) {
+        totalExpense += Math.abs(tx.amount);
+      } else {
+        totalIncome += tx.amount;
+      }
+      if (tx.date && (!minDate || tx.date < minDate)) minDate = tx.date;
+      if (tx.date && (!maxDate || tx.date > maxDate)) maxDate = tx.date;
+      if (tx.isPointed) pointedCount += 1;
+      const cat = tx.category || 'Autres dépenses';
+      catCountMap.set(cat, (catCountMap.get(cat) || 0) + 1);
+    });
+
+    const categories = Array.from(catCountMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat]) => cat);
+
+    return {
+      merchantKey,
+      merchantName: entry.merchantName,
+      transactions: txs,
+      count: txs.length,
+      totalAmount: Number(totalAmount.toFixed(2)),
+      totalExpense: Number(totalExpense.toFixed(2)),
+      totalIncome: Number(totalIncome.toFixed(2)),
+      averageAmount: Number((totalAmount / Math.max(1, txs.length)).toFixed(2)),
+      minDate,
+      maxDate,
+      categories,
+      primaryCategory: categories[0] || 'Autres dépenses',
+      isMixedCategories: categories.length > 1,
+      pointedCount,
+    };
+  });
+
+  return groups.sort((a, b) => {
+    if (sortBy === 'count') {
+      return b.count - a.count || Math.abs(b.totalAmount) - Math.abs(a.totalAmount);
+    }
+    if (sortBy === 'name') {
+      return a.merchantName.localeCompare(b.merchantName, 'fr');
+    }
+    return Math.abs(b.totalAmount) - Math.abs(a.totalAmount);
   });
 }
 
@@ -479,46 +631,176 @@ export function calculateDailySpendingPacing(
 }
 
 export function calculateTopPayees(transactions: Transaction[], limit: number = 8) {
-  const payeeMap = new Map<string, { amount: number; count: number; category: string }>();
+  const expenses = transactions.filter(t => t.amount < 0);
+  const grouped = aggregateTransactionsByMerchant(expenses, 'amount');
 
-  transactions.filter(t => t.amount < 0).forEach(tx => {
-    // Simplify label (e.g., "CARTE X0374 14/07 ADEO*LEROY MERLIN" -> "Leroy Merlin")
-    let cleanName = tx.label;
-    if (cleanName.includes('ADEO*LEROY MERLIN')) cleanName = 'Leroy Merlin';
-    else if (cleanName.includes('AUCHAN')) cleanName = 'Auchan';
-    else if (cleanName.includes('RELAIS LEZENNES')) cleanName = 'Relais Lezennes (Carburant)';
-    else if (cleanName.includes('RELAIS LILLE DOREZ')) cleanName = 'Relais Lille Dorez';
-    else if (cleanName.includes('STATIONNEM HOROD')) cleanName = 'Stationnement Horodateur';
-    else if (cleanName.includes('CASH SERVICES') || cleanName.includes('RETRAIT DAB')) cleanName = 'Retraits DAB / Distributeurs';
-    else if (cleanName.includes('WEB AMENDE')) cleanName = 'Amendes & Contraventions';
-    else if (cleanName.includes('SFR')) cleanName = 'SFR Télécom';
-    else if (cleanName.includes('COMPTOIR BOUCHER')) cleanName = 'Comptoir Boucher';
-    else if (cleanName.includes('BOULANGERIE')) cleanName = 'Boulangerie';
-    else if (cleanName.includes('NORAUTO')) cleanName = 'Norauto';
-    else if (cleanName.includes('DOCTO CAR')) cleanName = 'Docto Car (Santé)';
-    else if (cleanName.includes('CHEZ BOUALEM')) cleanName = 'Chez Boualem';
-    else if (cleanName.includes('SAMI GHALLEB')) cleanName = 'Virement Sami Ghalleb';
-    else if (cleanName.includes('FORF P.STAT')) cleanName = 'Forfait Stationnement Web';
-    else if (cleanName.includes('PAIRIDAIZA')) cleanName = 'Pairi Daiza (Loisirs)';
-    else if (cleanName.includes('NOUVELAIR')) cleanName = 'Nouvelair';
-    else if (cleanName.includes('Opodo')) cleanName = 'Opodo';
-    else if (cleanName.includes('TUNISAIR')) cleanName = 'Tunisair';
+  return grouped
+    .map(g => {
+      const subCatCounts = new Map<string, number>();
+      g.transactions.forEach(tx => {
+        const sub = tx.subCategory?.trim() || 'Divers';
+        subCatCounts.set(sub, (subCatCounts.get(sub) || 0) + 1);
+      });
+      const primarySubCategory =
+        Array.from(subCatCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
 
-    const current = payeeMap.get(cleanName) || { amount: 0, count: 0, category: tx.category };
-    current.amount += Math.abs(tx.amount);
-    current.count += 1;
-    payeeMap.set(cleanName, current);
-  });
-
-  return Array.from(payeeMap.entries())
-    .map(([name, data]) => ({
-      name,
-      amount: Number(data.amount.toFixed(2)),
-      count: data.count,
-      category: data.category,
-    }))
+      return {
+        name: g.merchantName,
+        amount: Number(g.totalExpense.toFixed(2)),
+        count: g.count,
+        category: g.primaryCategory,
+        subCategory: primarySubCategory,
+      };
+    })
+    .filter(p => p.amount > 0)
     .sort((a, b) => b.amount - a.amount)
     .slice(0, limit);
+}
+
+export interface CategoryMerchantAnalyticsResult {
+  scopedTransactions: Transaction[];
+  merchantBreakdown: Array<
+    MerchantAggregate & {
+      sharePercent: number;
+      averageExpense: number;
+      primarySubCategory: string;
+    }
+  >;
+  subCategorySummary: Array<{
+    name: string;
+    value: number;
+    count: number;
+    merchantCount: number;
+  }>;
+  kpis: {
+    totalSpent: number;
+    totalIncome: number;
+    transactionCount: number;
+    avgTicket: number;
+    distinctMerchantsCount: number;
+    avgPerMerchant: number;
+    topMerchant: {
+      name: string;
+      amount: number;
+      sharePercent: number;
+      count: number;
+    } | null;
+  };
+}
+
+export function computeCategoryMerchantAnalytics(
+  transactions: Transaction[],
+  categoryName: string,
+  subCategoryName?: string | null,
+  merchantName?: string | null
+): CategoryMerchantAnalyticsResult {
+  const catLower = (categoryName || '').toLowerCase();
+  const subLower = subCategoryName ? subCategoryName.toLowerCase() : null;
+  const merchLower = merchantName ? merchantName.toLowerCase() : null;
+
+  // 1. Transactions matching the category (or '__sub__' mode if categoryName is a subCategory directly)
+  const categoryTxs = transactions.filter(t => (t.category || '').toLowerCase() === catLower);
+
+  // 2. Sub-category summary for the category
+  const subMap = new Map<string, { value: number; count: number; merchants: Set<string> }>();
+  categoryTxs.forEach(tx => {
+    if (tx.amount < 0) {
+      const sub = tx.subCategory?.trim() || 'Général / Non ventilé';
+      const entry = subMap.get(sub) || { value: 0, count: 0, merchants: new Set<string>() };
+      entry.value += Math.abs(tx.amount);
+      entry.count += 1;
+      entry.merchants.add(extractMerchantName(tx).toLowerCase());
+      subMap.set(sub, entry);
+    }
+  });
+
+  const subCategorySummary = Array.from(subMap.entries())
+    .map(([name, info]) => ({
+      name,
+      value: Number(info.value.toFixed(2)),
+      count: info.count,
+      merchantCount: info.merchants.size,
+    }))
+    .sort((a, b) => b.value - a.value);
+
+  // 3. Narrow by optional sub-category (e.g. "Alimentation")
+  const subScopedTxs = subLower
+    ? categoryTxs.filter(t => (t.subCategory?.trim() || 'Général / Non ventilé').toLowerCase() === subLower)
+    : categoryTxs;
+
+  // 4. Merchant breakdown within the category (+ optional sub-category)
+  const rawMerchants = aggregateTransactionsByMerchant(
+    subScopedTxs.filter(t => t.amount < 0),
+    'amount'
+  );
+  const baseExpenseSum = rawMerchants.reduce((s, m) => s + m.totalExpense, 0);
+
+  const merchantBreakdown = rawMerchants.map(m => {
+    const subCounts = new Map<string, number>();
+    m.transactions.forEach(tx => {
+      const sub = tx.subCategory?.trim() || '';
+      if (sub) subCounts.set(sub, (subCounts.get(sub) || 0) + 1);
+    });
+    const primarySubCategory =
+      Array.from(subCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    const sharePercent = baseExpenseSum > 0 ? (m.totalExpense / baseExpenseSum) * 100 : 0;
+    const avgExp = m.count > 0 ? m.totalExpense / m.count : 0;
+    return {
+      ...m,
+      sharePercent: Number(sharePercent.toFixed(1)),
+      averageExpense: Number(avgExp.toFixed(2)),
+      primarySubCategory,
+    };
+  });
+
+  // 5. Final scoped transactions (also narrowed by selected merchant if any)
+  const scopedTransactions = merchLower
+    ? subScopedTxs.filter(t => extractMerchantName(t).toLowerCase() === merchLower)
+    : subScopedTxs;
+
+  let totalSpent = 0;
+  let totalIncome = 0;
+  let expenseCount = 0;
+  const distinctMerchants = new Set<string>();
+
+  scopedTransactions.forEach(tx => {
+    if (tx.amount < 0) {
+      totalSpent += Math.abs(tx.amount);
+      expenseCount += 1;
+      distinctMerchants.add(extractMerchantName(tx).toLowerCase());
+    } else {
+      totalIncome += tx.amount;
+    }
+  });
+
+  const activeMerchantsList = merchLower
+    ? merchantBreakdown.filter(m => m.merchantName.toLowerCase() === merchLower)
+    : merchantBreakdown;
+
+  const topM = activeMerchantsList[0] || null;
+  const distinctCount = merchLower ? (activeMerchantsList.length > 0 ? 1 : 0) : distinctMerchants.size;
+
+  return {
+    scopedTransactions,
+    merchantBreakdown,
+    subCategorySummary,
+    kpis: {
+      totalSpent: Number(totalSpent.toFixed(2)),
+      totalIncome: Number(totalIncome.toFixed(2)),
+      transactionCount: scopedTransactions.length,
+      avgTicket: expenseCount > 0 ? Number((totalSpent / expenseCount).toFixed(2)) : 0,
+      distinctMerchantsCount: distinctCount,
+      avgPerMerchant: distinctCount > 0 ? Number((totalSpent / distinctCount).toFixed(2)) : 0,
+      topMerchant: topM
+        ? {
+            name: topM.merchantName,
+            amount: topM.totalExpense,
+            sharePercent: topM.sharePercent,
+            count: topM.count,
+          }
+        : null,
+    },
+  };
 }
 
 /**

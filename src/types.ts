@@ -162,3 +162,20 @@ export interface FixedVsVariableData {
   fixedExpenseCount: number;
   variableExpenseCount: number;
 }
+
+export interface MerchantAggregate {
+  merchantKey: string;
+  merchantName: string;
+  transactions: Transaction[];
+  count: number;
+  totalAmount: number;
+  totalExpense: number;
+  totalIncome: number;
+  averageAmount: number;
+  minDate: string;
+  maxDate: string;
+  categories: string[];
+  primaryCategory: string;
+  isMixedCategories: boolean;
+  pointedCount: number;
+}

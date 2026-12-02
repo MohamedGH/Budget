@@ -60,6 +60,7 @@ function AppContent() {
     setColumnWidths,
     resetColumnWidths,
     setTablePage,
+    setGroupByMerchant,
     resetToDemoData,
     showToast,
   } = useAppStore();
@@ -115,6 +116,13 @@ function AppContent() {
     setCategoryFilter(catName);
     navigate('transactions');
     showToast(`Filtre activé : ${catName}`);
+  };
+
+  const handleInspectCategory = (catName: string, subCategoryName?: string, merchantName?: string) => {
+    const nextParams: Record<string, string> = { category: catName };
+    if (subCategoryName) nextParams.subCategory = subCategoryName;
+    if (merchantName) nextParams.merchant = merchantName;
+    navigate('category-chart', nextParams);
   };
 
   return (
@@ -243,6 +251,7 @@ function AppContent() {
               categories={state.categories}
               period={state.filters.period}
               onSelectCategoryFilter={handleSelectCategoryFilter}
+              onInspectCategory={handleInspectCategory}
               onOpenBudgets={() => setIsBudgetsOpen(true)}
             />
 
@@ -278,11 +287,16 @@ function AppContent() {
                 onResetColumnWidths={resetColumnWidths}
                 currentPage={state.tablePage}
                 onPageChange={setTablePage}
+                groupByMerchant={state.groupByMerchant}
+                onGroupByMerchantChange={setGroupByMerchant}
                 onTogglePointed={togglePointed}
                 onInlineCategoryChange={(tx, newCat) => {
                   if (tx.category !== newCat) {
                     updateTransaction({ id: tx.id, category: newCat });
                   }
+                }}
+                onMerchantCategoryChange={(ids, newCat) => {
+                  batchUpdateCategory(ids, newCat);
                 }}
                 onEditTransaction={tx => {
                   setEditingTransaction(tx);
@@ -340,11 +354,16 @@ function AppContent() {
               onResetColumnWidths={resetColumnWidths}
               currentPage={state.tablePage}
               onPageChange={setTablePage}
+              groupByMerchant={state.groupByMerchant}
+              onGroupByMerchantChange={setGroupByMerchant}
               onTogglePointed={togglePointed}
               onInlineCategoryChange={(tx, newCat) => {
                 if (tx.category !== newCat) {
                   updateTransaction({ id: tx.id, category: newCat });
                 }
+              }}
+              onMerchantCategoryChange={(ids, newCat) => {
+                batchUpdateCategory(ids, newCat);
               }}
               onEditTransaction={tx => {
                 setEditingTransaction(tx);
@@ -387,12 +406,13 @@ function AppContent() {
               categories={state.categories}
               period={state.filters.period}
               onSelectCategoryFilter={handleSelectCategoryFilter}
+              onInspectCategory={handleInspectCategory}
               onOpenBudgets={() => setIsBudgetsOpen(true)}
             />
           </div>
         )}
 
-        {/* 4. ROUTE: CATEGORY CHART (Visualisation chart par catégorie) */}
+        {/* 4. ROUTE: CATEGORY CHART (Visualisation chart par catégorie & enseignes) */}
         {currentRoute === 'category-chart' && (
           <CategoryChartView
             categories={state.categories}
@@ -400,7 +420,11 @@ function AppContent() {
             allTransactions={state.transactions}
             categoriesSpending={categoriesSpending}
             initialCategoryName={activeCategoryForChart}
-            onCategoryChange={catName => navigate('category-chart', { category: catName })}
+            initialSubCategoryName={params.subCategory || ''}
+            initialMerchantName={params.merchant || ''}
+            onCategoryChange={(catName, subName, merchName) =>
+              handleInspectCategory(catName, subName, merchName)
+            }
             onOpenAddTx={() => {
               setEditingTransaction(null);
               setIsAddTxOpen(true);

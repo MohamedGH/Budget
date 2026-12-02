@@ -27,6 +27,9 @@ import {
   Layers,
   Ban,
   X,
+  Store,
+  List,
+  ChevronDown,
 } from 'lucide-react';
 import {
   Transaction,
@@ -42,6 +45,7 @@ import {
   formatDate,
   OPERATION_TYPE_OPTIONS,
   detectOperationType,
+  aggregateTransactionsByMerchant,
 } from '../utils/budgetCalculations';
 import { getCategoryColor } from './CategoryIcon';
 
@@ -57,8 +61,11 @@ interface TransactionListProps {
   onResetColumnWidths?: () => void;
   currentPage?: number;
   onPageChange?: (page: number) => void;
+  groupByMerchant?: boolean;
+  onGroupByMerchantChange?: (grouped: boolean) => void;
   onTogglePointed: (id: string) => void;
   onInlineCategoryChange?: (tx: Transaction, newCategory: string) => void;
+  onMerchantCategoryChange?: (ids: string[], newCategory: string) => void;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => void;
   onBatchDelete: (ids: string[]) => void;
@@ -102,8 +109,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   onResetColumnWidths,
   currentPage: externalPage,
   onPageChange,
+  groupByMerchant: externalGroupByMerchant,
+  onGroupByMerchantChange,
   onTogglePointed,
   onInlineCategoryChange,
+  onMerchantCategoryChange,
   onEditTransaction,
   onDeleteTransaction,
   onBatchDelete,
@@ -115,11 +125,23 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [localPage, setLocalPage] = useState<number>(1);
+  const [localGroupByMerchant, setLocalGroupByMerchant] = useState<boolean>(false);
+  const [merchantSortBy, setMerchantSortBy] = useState<'amount' | 'count' | 'name'>('amount');
+  const [expandedMerchants, setExpandedMerchants] = useState<Set<string>>(new Set());
   const [localWidths, setLocalWidths] = useState<ColumnWidths>(DEFAULT_COLUMN_WIDTHS);
   const [resizingCol, setResizingCol] = useState<TableColumnKey | null>(null);
   const [isBlacklistOpen, setIsBlacklistOpen] = useState<boolean>(false);
   const blacklistRef = useRef<HTMLDivElement | null>(null);
   const itemsPerPage = 20;
+
+  const isGroupedByMerchant = externalGroupByMerchant ?? localGroupByMerchant;
+  const setGroupedByMerchant = (grouped: boolean) => {
+    if (onGroupByMerchantChange) {
+      onGroupByMerchantChange(grouped);
+    } else {
+      setLocalGroupByMerchant(grouped);
+    }
+  };
 
   useEffect(() => {
     if (!isBlacklistOpen) return;
@@ -345,13 +367,46 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     setSelectedIds(next);
   };
 
-  // Pagination slice
-  const totalPages = Math.max(1, Math.ceil(transactions.length / itemsPerPage));
+  const toggleMerchantExpand = (merchantKey: string) => {
+    setExpandedMerchants(prev => {
+      const next = new Set(prev);
+      if (next.has(merchantKey)) {
+        next.delete(merchantKey);
+      } else {
+        next.add(merchantKey);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectGroup = (txs: Transaction[]) => {
+    const groupIds = txs.map(t => t.id);
+    const allInGroupSelected = groupIds.every(id => activeSelectedIds.has(id));
+    const next = new Set(activeSelectedIds);
+    if (allInGroupSelected) {
+      groupIds.forEach(id => next.delete(id));
+    } else {
+      groupIds.forEach(id => next.add(id));
+    }
+    setSelectedIds(next);
+  };
+
+  // Aggregated merchant groups
+  const merchantGroups = useMemo(() => {
+    if (!isGroupedByMerchant) return [];
+    return aggregateTransactionsByMerchant(transactions, merchantSortBy);
+  }, [transactions, isGroupedByMerchant, merchantSortBy]);
+
+  // Pagination slice (for transactions or merchant groups)
+  const activeListLength = isGroupedByMerchant ? merchantGroups.length : transactions.length;
+  const totalPages = Math.max(1, Math.ceil(activeListLength / itemsPerPage));
   const validPage = Math.min(currentPage, totalPages);
-  const displayedTransactions = transactions.slice(
-    (validPage - 1) * itemsPerPage,
-    validPage * itemsPerPage
-  );
+  const displayedTransactions = isGroupedByMerchant
+    ? []
+    : transactions.slice((validPage - 1) * itemsPerPage, validPage * itemsPerPage);
+  const displayedMerchantGroups = isGroupedByMerchant
+    ? merchantGroups.slice((validPage - 1) * itemsPerPage, validPage * itemsPerPage)
+    : [];
 
   const selectedCount = activeSelectedIds.size;
   const isAllSelected = transactions.length > 0 && selectedCount === transactions.length;
@@ -588,19 +643,65 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               <option value="pending">○ Non pointées</option>
             </select>
 
-            {/* Sort Order */}
-            <button
-              onClick={() =>
-                onFilterChange({
-                  sortOrder: filters.sortOrder === 'asc' ? 'desc' : 'asc',
-                })
-              }
-              className="flex items-center gap-1 bg-white border border-slate-200 px-2.5 py-1.5 rounded-lg text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-              title={`Tri: ${filters.sortOrder === 'asc' ? 'Croissant' : 'Décroissant'}`}
-            >
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-              <span>{filters.sortOrder === 'asc' ? 'Plus ancien' : 'Plus récent'}</span>
-            </button>
+            {/* Sort Order (List vs Merchant mode) */}
+            {isGroupedByMerchant ? (
+              <select
+                id="select-merchant-sort"
+                value={merchantSortBy}
+                onChange={e => setMerchantSortBy(e.target.value as 'amount' | 'count' | 'name')}
+                className="bg-white border border-slate-200 text-xs rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer font-medium"
+                title="Trier les enseignes"
+              >
+                <option value="amount">Tri : Montant total</option>
+                <option value="count">Tri : Nb opérations</option>
+                <option value="name">Tri : Enseigne (A → Z)</option>
+              </select>
+            ) : (
+              <button
+                onClick={() =>
+                  onFilterChange({
+                    sortOrder: filters.sortOrder === 'asc' ? 'desc' : 'asc',
+                  })
+                }
+                className="flex items-center gap-1 bg-white border border-slate-200 px-2.5 py-1.5 rounded-lg text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                title={`Tri: ${filters.sortOrder === 'asc' ? 'Croissant' : 'Décroissant'}`}
+              >
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                <span>{filters.sortOrder === 'asc' ? 'Plus ancien' : 'Plus récent'}</span>
+              </button>
+            )}
+
+            {/* View mode switcher: List vs Agglomerated by Merchant */}
+            <div className="flex items-center bg-white p-0.5 rounded-lg border border-slate-200 text-xs">
+              <button
+                id="btn-view-list"
+                type="button"
+                onClick={() => setGroupedByMerchant(false)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                  !isGroupedByMerchant
+                    ? 'bg-slate-900 text-white font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Afficher toutes les opérations une par une"
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Liste</span>
+              </button>
+              <button
+                id="btn-view-by-merchant"
+                type="button"
+                onClick={() => setGroupedByMerchant(true)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                  isGroupedByMerchant
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Agglomérer les opérations par enseigne / bénéficiaire"
+              >
+                <Store className="w-3.5 h-3.5" />
+                <span>Par enseigne</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -804,11 +905,15 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 </button>
               </th>
               <th className="p-3 relative overflow-hidden">
-                <span className="truncate block pr-2">Date</span>
+                <span className="truncate block pr-2">
+                  {isGroupedByMerchant ? 'Période' : 'Date'}
+                </span>
                 {renderResizeHandle('date', 'Date')}
               </th>
               <th className="p-3 relative overflow-hidden">
-                <span className="truncate block pr-2">Libellé / Bénéficiaire</span>
+                <span className="truncate block pr-2">
+                  {isGroupedByMerchant ? 'Enseigne / Bénéficiaire aggloméré' : 'Libellé / Bénéficiaire'}
+                </span>
                 {renderResizeHandle('label', 'Libellé')}
               </th>
               <th className="p-3 relative overflow-hidden">
@@ -816,7 +921,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 {renderResizeHandle('category', 'Catégorie')}
               </th>
               <th className="p-3 relative overflow-hidden text-right">
-                <span className="truncate block pr-2">Montant</span>
+                <span className="truncate block pr-2">
+                  {isGroupedByMerchant ? 'Total cumulé' : 'Montant'}
+                </span>
                 {renderResizeHandle('amount', 'Montant')}
               </th>
               <th className="p-3 relative overflow-hidden text-center">
@@ -830,7 +937,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {displayedTransactions.length === 0 ? (
+            {(isGroupedByMerchant ? displayedMerchantGroups.length === 0 : displayedTransactions.length === 0) ? (
               <tr>
                 <td colSpan={7} className="p-8 text-center text-slate-400">
                   <div className="flex flex-col items-center justify-center gap-2">
@@ -860,6 +967,303 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   </div>
                 </td>
               </tr>
+            ) : isGroupedByMerchant ? (
+              displayedMerchantGroups.map(group => {
+                const isExpanded = expandedMerchants.has(group.merchantKey);
+                const groupIds = group.transactions.map(t => t.id);
+                const allGroupSelected = groupIds.every(id => activeSelectedIds.has(id));
+                const someGroupSelected =
+                  !allGroupSelected && groupIds.some(id => activeSelectedIds.has(id));
+                const isGroupIncome = group.totalAmount >= 0;
+                const catColor = getCategoryColor(group.primaryCategory);
+                const allPointed = group.pointedCount === group.count;
+
+                return (
+                  <React.Fragment key={group.merchantKey}>
+                    <tr
+                      className={`hover:bg-blue-50/30 transition-colors ${
+                        allGroupSelected ? 'bg-blue-50/50' : 'bg-white'
+                      }`}
+                    >
+                      {/* Checkbox for entire enseigne */}
+                      <td className="p-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectGroup(group.transactions)}
+                          className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                          title={`Sélectionner les ${group.count} opérations de ${group.merchantName}`}
+                        >
+                          {allGroupSelected ? (
+                            <CheckSquare className="w-4 h-4 text-blue-600" />
+                          ) : someGroupSelected ? (
+                            <CheckSquare className="w-4 h-4 text-blue-300" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                      </td>
+
+                      {/* Date span */}
+                      <td className="p-3 font-medium text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis">
+                        <div>{formatDate(group.maxDate)}</div>
+                        {group.minDate && group.minDate !== group.maxDate && (
+                          <div className="text-[10px] text-slate-400 truncate">
+                            du {formatDate(group.minDate)}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Merchant Name + Count + Expand toggle */}
+                      <td className="p-3 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => toggleMerchantExpand(group.merchantKey)}
+                          className="flex items-center gap-2 text-left w-full min-w-0 cursor-pointer group"
+                          title="Cliquer pour afficher/masquer le détail des opérations"
+                        >
+                          <span className="p-0.5 rounded bg-slate-100 group-hover:bg-blue-100 text-slate-500 group-hover:text-blue-700 shrink-0 transition-colors">
+                            {isExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                          <Store className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span className="font-bold text-slate-900 truncate">
+                            {group.merchantName}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 text-[10px] font-bold shrink-0">
+                            {group.count} op.
+                          </span>
+                        </button>
+                        <div className="text-[10px] text-slate-400 pl-7 mt-0.5 truncate">
+                          Moyenne : {formatCurrency(group.averageAmount)} / op.
+                          {group.isMixedCategories && (
+                            <span className="ml-1.5 text-amber-600 font-medium">
+                              • {group.categories.length} catégories ({group.categories.join(', ')})
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Inline Reclassify All Transactions of Merchant */}
+                      <td className="p-3 overflow-hidden">
+                        {onMerchantCategoryChange ? (
+                          <div className="relative flex items-center min-w-0 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-full px-2 py-0.5 transition-colors">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0 mr-1.5"
+                              style={{ backgroundColor: catColor }}
+                            />
+                            <select
+                              aria-label={`Reclasser toutes les opérations de ${group.merchantName}`}
+                              value={group.primaryCategory}
+                              onChange={e => onMerchantCategoryChange(groupIds, e.target.value)}
+                              className="w-full min-w-0 bg-transparent text-[11px] font-bold text-slate-800 focus:outline-none cursor-pointer truncate pr-1"
+                              title={`Reclasser toutes les ${group.count} opérations de ${group.merchantName}`}
+                            >
+                              {allCategories.map(cat => (
+                                <option key={cat.id} value={cat.name}>
+                                  {cat.name}
+                                </option>
+                              ))}
+                              {!allCategories.some(cat => cat.name === group.primaryCategory) && (
+                                <option value={group.primaryCategory}>
+                                  {group.primaryCategory}
+                                </option>
+                              )}
+                            </select>
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: catColor }}
+                            />
+                            <span className="truncate">{group.primaryCategory}</span>
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Total Amount for Merchant */}
+                      <td className="p-3 text-right whitespace-nowrap overflow-hidden text-ellipsis">
+                        <span
+                          className={`text-sm font-extrabold ${
+                            isGroupIncome ? 'text-emerald-600' : 'text-slate-900'
+                          }`}
+                        >
+                          {isGroupIncome ? '+' : ''}
+                          {formatCurrency(group.totalAmount)}
+                        </span>
+                      </td>
+
+                      {/* Pointed count */}
+                      <td className="p-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => onBatchPoint(groupIds, !allPointed)}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                          title={
+                            allPointed
+                              ? 'Tout dépointer pour cette enseigne'
+                              : 'Tout marquer comme pointé pour cette enseigne'
+                          }
+                        >
+                          {allPointed ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          ) : (
+                            <Circle className="w-4 h-4 text-slate-300" />
+                          )}
+                          <span className="text-slate-600">
+                            {group.pointedCount}/{group.count}
+                          </span>
+                        </button>
+                      </td>
+
+                      {/* Merchant Group Actions */}
+                      <td className="p-3 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1">
+                          {onBatchCategorize && (
+                            <button
+                              type="button"
+                              onClick={() => onBatchCategorize(group.transactions)}
+                              className="p-1 rounded text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
+                              title={`Reclasser avec note les ${group.count} opérations de ${group.merchantName}`}
+                            >
+                              <Tags className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onExportSelected(group.transactions)}
+                            className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                            title={`Exporter les ${group.count} opérations de ${group.merchantName}`}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+
+                    {/* Expanded child transactions for this merchant */}
+                    {isExpanded &&
+                      group.transactions.map(tx => {
+                        const isSelected = activeSelectedIds.has(tx.id);
+                        const isIncome = tx.amount >= 0;
+                        const txCatColor = getCategoryColor(tx.category);
+                        return (
+                          <tr
+                            key={tx.id}
+                            className={`bg-slate-50/90 hover:bg-slate-100/80 transition-colors ${
+                              isSelected ? 'bg-blue-50/40' : ''
+                            }`}
+                          >
+                            <td className="p-2.5 text-center pl-5">
+                              <button
+                                onClick={() => toggleSelectOne(tx.id)}
+                                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                              >
+                                {isSelected ? (
+                                  <CheckSquare className="w-3.5 h-3.5 text-blue-600" />
+                                ) : (
+                                  <Square className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="p-2.5 text-[11px] text-slate-600 whitespace-nowrap overflow-hidden text-ellipsis">
+                              {formatDate(tx.date)}
+                            </td>
+                            <td className="p-2.5 pl-6 overflow-hidden">
+                              <div className="text-[11px] font-medium text-slate-700 truncate" title={tx.label}>
+                                ↳ {tx.label}
+                              </div>
+                              {tx.notes && (
+                                <div className="text-[10px] text-blue-700 truncate" title={tx.notes}>
+                                  Note: {tx.notes}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-2.5 overflow-hidden">
+                              {onInlineCategoryChange ? (
+                                <div className="relative flex items-center bg-white border border-slate-200 rounded-full px-2 py-0.5">
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0 mr-1.5"
+                                    style={{ backgroundColor: txCatColor }}
+                                  />
+                                  <select
+                                    value={tx.category}
+                                    onChange={e => onInlineCategoryChange(tx, e.target.value)}
+                                    className="w-full min-w-0 bg-transparent text-[10px] font-semibold text-slate-700 focus:outline-none cursor-pointer truncate"
+                                  >
+                                    {allCategories.map(cat => (
+                                      <option key={cat.id} value={cat.name}>
+                                        {cat.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-600">{tx.category}</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-right whitespace-nowrap overflow-hidden text-ellipsis">
+                              <span
+                                className={`text-xs font-bold ${
+                                  isIncome ? 'text-emerald-600' : 'text-slate-700'
+                                }`}
+                              >
+                                {isIncome ? '+' : ''}
+                                {formatCurrency(tx.amount)}
+                              </span>
+                            </td>
+                            <td className="p-2.5 text-center">
+                              <button
+                                onClick={() => onTogglePointed(tx.id)}
+                                className="cursor-pointer p-1 rounded hover:bg-slate-200/70"
+                              >
+                                {tx.isPointed ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Circle className="w-3.5 h-3.5 text-slate-300" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="p-2.5 text-right whitespace-nowrap">
+                              <div className="flex items-center justify-end gap-1">
+                                {onQuickCategorize && (
+                                  <button
+                                    onClick={() => onQuickCategorize(tx)}
+                                    className="p-1 rounded text-slate-400 hover:text-amber-600 hover:bg-amber-50 cursor-pointer"
+                                    title="Reclasser / Note"
+                                  >
+                                    <Tag className="w-3 h-3" />
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => onEditTransaction(tx)}
+                                  className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
+                                  title="Modifier"
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    if (window.confirm('Supprimer cette opération ?')) {
+                                      onDeleteTransaction(tx.id);
+                                    }
+                                  }}
+                                  className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Supprimer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </React.Fragment>
+                );
+              })
             ) : (
               displayedTransactions.map(tx => {
                 const isSelected = activeSelectedIds.has(tx.id);
@@ -1048,12 +1452,20 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       </div>
 
       {/* 4. Pagination & Summary footer */}
-      <div className="p-4 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-500">
+      <div className="p-4 border-t border-slate-200 bg-slate-50/70 rounded-b-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-500">
         <div className="flex flex-wrap items-center gap-2">
-          <span>
-            Affichage de <span className="font-semibold text-slate-800">{displayedTransactions.length}</span> sur{' '}
-            <span className="font-semibold text-slate-800">{transactions.length}</span> opération{transactions.length > 1 ? 's' : ''}
-          </span>
+          {isGroupedByMerchant ? (
+            <span>
+              Affichage de <span className="font-semibold text-slate-800">{displayedMerchantGroups.length}</span> sur{' '}
+              <span className="font-semibold text-slate-800">{merchantGroups.length}</span> enseigne{merchantGroups.length > 1 ? 's' : ''}{' '}
+              ({transactions.length} opération{transactions.length > 1 ? 's' : ''})
+            </span>
+          ) : (
+            <span>
+              Affichage de <span className="font-semibold text-slate-800">{displayedTransactions.length}</span> sur{' '}
+              <span className="font-semibold text-slate-800">{transactions.length}</span> opération{transactions.length > 1 ? 's' : ''}
+            </span>
+          )}
           <span className="hidden md:inline text-slate-300">•</span>
           <span className="hidden md:inline text-[11px] text-slate-400">
             Glissez les bordures d&apos;en-tête pour redimensionner les colonnes

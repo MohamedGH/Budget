@@ -15,6 +15,7 @@ export interface AppState {
   filters: FilterOptions;
   columnWidths: ColumnWidths;
   tablePage: number;
+  groupByMerchant: boolean;
   toastMessage: string | null;
 }
 
@@ -58,6 +59,7 @@ export type AppAction =
   | { type: 'SET_COLUMN_WIDTHS'; payload: Partial<ColumnWidths> }
   | { type: 'RESET_COLUMN_WIDTHS' }
   | { type: 'SET_TABLE_PAGE'; payload: number }
+  | { type: 'SET_GROUP_BY_MERCHANT'; payload: boolean }
   | { type: 'RESET_DATA'; payload: { transactions: Transaction[]; categories: BudgetCategory[] } }
   | { type: 'SHOW_TOAST'; payload: string }
   | { type: 'HIDE_TOAST' };
