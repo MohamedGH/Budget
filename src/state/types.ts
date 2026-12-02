@@ -21,6 +21,7 @@ export interface AppState {
 export const INITIAL_FILTERS: FilterOptions = {
   period: 'all',
   category: 'all',
+  excludedCategories: [],
   type: 'all',
   operationTypes: [],
   search: '',

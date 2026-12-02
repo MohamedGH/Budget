@@ -128,6 +128,9 @@ function getInitialState(): AppState {
         initialFilters = {
           ...INITIAL_FILTERS,
           ...parsedFilters,
+          excludedCategories: Array.isArray(parsedFilters.excludedCategories)
+            ? parsedFilters.excludedCategories
+            : [],
           operationTypes: Array.isArray(parsedFilters.operationTypes)
             ? parsedFilters.operationTypes
             : [],
@@ -233,17 +236,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return filterTransactions(state.transactions, state.filters);
   }, [state.transactions, state.filters]);
 
+  const visibleCategories = useMemo(() => {
+    const excluded = state.filters.excludedCategories || [];
+    if (excluded.length === 0) return state.categories;
+    const excludedSet = new Set(excluded.map(c => c.toLowerCase()));
+    return state.categories.filter(c => !excludedSet.has(c.name.toLowerCase()));
+  }, [state.categories, state.filters.excludedCategories]);
+
   const financialStats = useMemo(() => {
-    return calculateFinancialStats(filteredTransactions, state.categories);
-  }, [filteredTransactions, state.categories]);
+    return calculateFinancialStats(filteredTransactions, visibleCategories);
+  }, [filteredTransactions, visibleCategories]);
 
   const categoriesSpending = useMemo(() => {
-    return calculateCategorySpending(filteredTransactions, state.categories);
-  }, [filteredTransactions, state.categories]);
+    return calculateCategorySpending(filteredTransactions, visibleCategories);
+  }, [filteredTransactions, visibleCategories]);
 
   const monthlyCashFlow = useMemo(() => {
-    return calculateMonthlyCashFlow(state.transactions);
-  }, [state.transactions]);
+    const excluded = state.filters.excludedCategories || [];
+    if (excluded.length === 0) {
+      return calculateMonthlyCashFlow(state.transactions);
+    }
+    const excludedSet = new Set(excluded.map(c => c.toLowerCase()));
+    return calculateMonthlyCashFlow(
+      state.transactions.filter(tx => !excludedSet.has((tx.category || '').toLowerCase()))
+    );
+  }, [state.transactions, state.filters.excludedCategories]);
 
   const periodLabel = useMemo(() => {
     const p = state.filters.period;

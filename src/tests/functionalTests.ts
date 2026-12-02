@@ -687,6 +687,46 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
       });
     }
 
+    // Test 8.4: Liste noire de catégories (exclusion des catégories sélectionnées)
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const listForBlacklist: Transaction[] = [
+          { id: 'b1', date: '2026-12-01', label: 'Auchan', category: 'Vie quotidienne', amount: -50, isPointed: true, currency: 'EUR' },
+          { id: 'b2', date: '2026-12-01', label: 'VIR EMIS POUR: LOYER', category: 'Virements émis', amount: -800, isPointed: true, currency: 'EUR' },
+          { id: 'b3', date: '2026-12-01', label: 'RETRAIT DAB', category: 'Retraits', amount: -60, isPointed: true, currency: 'EUR' },
+          { id: 'b4', date: '2026-12-01', label: 'Leroy Merlin', category: 'Travaux', amount: -120, isPointed: true, currency: 'EUR' },
+        ];
+
+        const filteredBlacklist = filterTransactions(listForBlacklist, {
+          ...INITIAL_FILTERS,
+          excludedCategories: ['Virements émis', 'retraits'],
+        });
+
+        expect(
+          filteredBlacklist.length === 2 &&
+            !filteredBlacklist.some(t => t.category === 'Virements émis') &&
+            !filteredBlacklist.some(t => t.category === 'Retraits') &&
+            filteredBlacklist.some(t => t.id === 'b1') &&
+            filteredBlacklist.some(t => t.id === 'b4'),
+          'La liste noire doit exclure toutes les opérations des catégories sélectionnées (insensible à la casse)'
+        );
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Filtre Liste noire : exclusion des catégories sélectionnées',
+        category: 'Liste Noire',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 1,
+      });
+    }
+
     suites.push({
       suiteName: '8. Colonnes Redimensionnables, État App, Types d\'Opération & Reclassement',
       passed: tests.every(t => t.passed),

@@ -226,6 +226,14 @@ export function filterTransactions(
       return false;
     }
 
+    // 2b. Category Blacklist Filter (selected categories are excluded)
+    if (filters.excludedCategories && filters.excludedCategories.length > 0) {
+      const txCatLower = (tx.category || '').toLowerCase();
+      if (filters.excludedCategories.some(c => c.toLowerCase() === txCatLower)) {
+        return false;
+      }
+    }
+
     // 3. Type Filter (Income / Expense)
     if (filters.type === 'income' && tx.amount < 0) return false;
     if (filters.type === 'expense' && tx.amount >= 0) return false;

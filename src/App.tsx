@@ -28,7 +28,9 @@ import {
   Hammer,
   Sliders,
   ShieldCheck,
-  CheckCheck
+  CheckCheck,
+  Ban,
+  X,
 } from 'lucide-react';
 
 function AppContent() {
@@ -155,6 +157,41 @@ function AppContent() {
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
+        {/* Global Blacklist Active Banner */}
+        {(state.filters.excludedCategories?.length ?? 0) > 0 && (
+          <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Ban className="w-4 h-4 text-rose-600 shrink-0" />
+              <span className="font-bold">Liste noire active :</span>
+              {state.filters.excludedCategories!.map(catName => (
+                <button
+                  key={catName}
+                  type="button"
+                  onClick={() =>
+                    setFilters({
+                      excludedCategories: state.filters.excludedCategories!.filter(
+                        c => c.toLowerCase() !== catName.toLowerCase()
+                      ),
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-rose-300 text-rose-800 font-semibold hover:bg-rose-100 cursor-pointer"
+                  title={`Retirer « ${catName} » de la liste noire`}
+                >
+                  <span>{catName}</span>
+                  <X className="w-3 h-3 text-rose-500" />
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilters({ excludedCategories: [] })}
+              className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 underline cursor-pointer"
+            >
+              Désactiver la liste noire
+            </button>
+          </div>
+        )}
+
         {/* Real-time KPI Metric Cards */}
         <MetricCards stats={financialStats} periodLabel={periodLabel} />
 

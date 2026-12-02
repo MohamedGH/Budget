@@ -54,6 +54,7 @@ export interface FilterOptions {
   customStartDate?: string;
   customEndDate?: string;
   category: string; // 'all' or category name
+  excludedCategories?: string[]; // Blacklist: selected categories are excluded
   type: 'all' | 'income' | 'expense';
   operationTypes?: OperationType[]; // empty or undefined = all operation types
   search: string;
