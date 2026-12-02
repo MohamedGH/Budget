@@ -1,28 +1,38 @@
-import React, { useState, useEffect } from 'react';
-import { X, Check, HelpCircle, Sparkles, Tag, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Check, Sparkles, Tag, CopyCheck } from 'lucide-react';
 import { Transaction, BudgetCategory } from '../types';
-import { formatCurrency, formatDate } from '../utils/budgetCalculations';
-import { getCategoryColor, CategoryIcon } from './CategoryIcon';
+import { formatCurrency, formatDate, getSimilarTransactions } from '../utils/budgetCalculations';
 
 interface QuickCategoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   transaction: Transaction | null;
+  allTransactions?: Transaction[];
   categories: BudgetCategory[];
   onSave: (txUpdate: Partial<Transaction> & { id: string }) => void;
+  onApplySimilar?: (
+    ids: string[],
+    category: string,
+    subCategory?: string,
+    notes?: string,
+    isPointed?: boolean
+  ) => void;
 }
 
 export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
   isOpen,
   onClose,
   transaction,
+  allTransactions,
   categories,
   onSave,
+  onApplySimilar,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('Travaux');
   const [subCategory, setSubCategory] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [isPointed, setIsPointed] = useState<boolean>(true);
+  const [applyToSimilar, setApplyToSimilar] = useState<boolean>(false);
 
   useEffect(() => {
     if (transaction) {
@@ -30,8 +40,14 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
       setSubCategory(transaction.subCategory || '');
       setNotes(transaction.notes || '');
       setIsPointed(transaction.isPointed);
+      setApplyToSimilar(false);
     }
   }, [transaction, isOpen]);
+
+  const similarTransactions = useMemo(() => {
+    if (!transaction || !allTransactions) return [];
+    return getSimilarTransactions(transaction, allTransactions);
+  }, [transaction, allTransactions]);
 
   if (!isOpen || !transaction) return null;
 
@@ -44,7 +60,7 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
     { label: 'Travaux & Bricolage', cat: 'Travaux', sub: 'Matériaux / Outillage', note: 'Achats fournitures travaux en espèces' },
     { label: 'Alimentation & Marché', cat: 'Vie quotidienne', sub: 'Marché / Primeur', note: 'Courses alimentaires en espèces' },
     { label: 'Sorties & Restauration', cat: 'Loisirs', sub: 'Restaurants & Sorties', note: 'Règlement restaurant / bar' },
-    { label: 'Cadeau & Dépannage', cat: 'Autres dépenses', sub: 'Cadeaux', note: 'Cadeau ou dépannage ponctuel' },
+    { label: 'Cadeau & Dépannage', cat: 'Cadeaux et solidarité', sub: 'Cadeaux', note: 'Cadeau ou dépannage ponctuel' },
     { label: 'Santé & Pharmacie', cat: 'Santé', sub: 'Pharmacie', note: 'Frais médicaux non remboursés' },
   ];
 
@@ -56,13 +72,21 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave({
-      id: transaction.id,
-      category: selectedCategory,
-      subCategory: subCategory.trim() || undefined,
-      notes: notes.trim() || undefined,
-      isPointed,
-    });
+    const cleanedSub = subCategory.trim() || undefined;
+    const cleanedNotes = notes.trim() || undefined;
+
+    if (applyToSimilar && similarTransactions.length > 0 && onApplySimilar) {
+      const ids = [transaction.id, ...similarTransactions.map(t => t.id)];
+      onApplySimilar(ids, selectedCategory, cleanedSub, cleanedNotes, isPointed);
+    } else {
+      onSave({
+        id: transaction.id,
+        category: selectedCategory,
+        subCategory: cleanedSub,
+        notes: cleanedNotes,
+        isPointed,
+      });
+    }
     onClose();
   };
 
@@ -77,10 +101,10 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Affectation & Justificatif de l'Opération
+                Reclasser &amp; Justifier l&apos;Opération
               </h3>
               <p className="text-[11px] text-slate-500">
-                Indiquez la destination des fonds et modifiez la catégorie
+                Changez la catégorie, ajoutez un justificatif ou appliquez aux opérations similaires
               </p>
             </div>
           </div>
@@ -120,7 +144,7 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
           <div className="px-5 pt-3 pb-1">
             <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 mb-1.5">
               <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              <span>Suggestions rapides d'affectation pour ce retrait :</span>
+              <span>Suggestions rapides d&apos;affectation pour ce retrait :</span>
             </span>
             <div className="grid grid-cols-2 gap-1.5">
               {suggestedUsages.slice(0, 4).map(p => (
@@ -156,6 +180,9 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
                   {cat.name}
                 </option>
               ))}
+              {!categories.some(cat => cat.name === selectedCategory) && (
+                <option value={selectedCategory}>{selectedCategory}</option>
+              )}
             </select>
           </div>
 
@@ -177,7 +204,7 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
           {/* Fund Usage Note / À quoi a servi l'argent */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              🎯 À quoi a servi cet argent ? (Usage / Justificatif)
+              À quoi a servi cet argent ? (Usage / Justificatif)
             </label>
             <input
               id="input-quick-notes"
@@ -189,6 +216,33 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
             />
           </div>
 
+          {/* Apply to similar transactions */}
+          {similarTransactions.length > 0 && onApplySimilar && (
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-blue-50/80 border border-blue-200 text-xs text-blue-950 cursor-pointer">
+              <input
+                id="checkbox-apply-similar"
+                type="checkbox"
+                checked={applyToSimilar}
+                onChange={e => setApplyToSimilar(e.target.checked)}
+                className="mt-0.5 rounded text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer"
+              />
+              <div>
+                <div className="font-semibold flex items-center gap-1.5">
+                  <CopyCheck className="w-3.5 h-3.5 text-blue-600" />
+                  <span>
+                    Reclasser aussi les {similarTransactions.length} autre
+                    {similarTransactions.length > 1 ? 's' : ''} opération
+                    {similarTransactions.length > 1 ? 's' : ''} similaire
+                    {similarTransactions.length > 1 ? 's' : ''}
+                  </span>
+                </div>
+                <p className="text-[11px] text-blue-700 mt-0.5">
+                  Applique la catégorie « {selectedCategory} » à toutes les opérations ayant le même libellé.
+                </p>
+              </div>
+            </label>
+          )}
+
           {/* Pointed status */}
           <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
             <input
@@ -198,7 +252,7 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
               className="rounded text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer"
             />
             <span>
-              <strong>Opération validée & pointée</strong>
+              <strong>Opération validée &amp; pointée</strong>
             </span>
           </label>
 
@@ -217,7 +271,11 @@ export const QuickCategoryModal: React.FC<QuickCategoryModalProps> = ({
               className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-lg shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>Valider l'affectation</span>
+              <span>
+                {applyToSimilar && similarTransactions.length > 0
+                  ? `Reclasser (${similarTransactions.length + 1} opérations)`
+                  : 'Valider le reclassement'}
+              </span>
             </button>
           </div>
         </form>

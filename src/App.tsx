@@ -52,8 +52,12 @@ function AppContent() {
     batchDelete,
     setCategories,
     setFilters,
+    resetFilters,
     setPeriod,
     setCategoryFilter,
+    setColumnWidths,
+    resetColumnWidths,
+    setTablePage,
     resetToDemoData,
     showToast,
   } = useAppStore();
@@ -227,10 +231,22 @@ function AppContent() {
 
               <TransactionList
                 transactions={filteredTransactions}
+                allTransactions={state.transactions}
                 allCategories={state.categories}
                 filters={state.filters}
                 onFilterChange={setFilters}
+                onResetFilters={resetFilters}
+                columnWidths={state.columnWidths}
+                onColumnWidthsChange={setColumnWidths}
+                onResetColumnWidths={resetColumnWidths}
+                currentPage={state.tablePage}
+                onPageChange={setTablePage}
                 onTogglePointed={togglePointed}
+                onInlineCategoryChange={(tx, newCat) => {
+                  if (tx.category !== newCat) {
+                    updateTransaction({ id: tx.id, category: newCat });
+                  }
+                }}
                 onEditTransaction={tx => {
                   setEditingTransaction(tx);
                   setIsAddTxOpen(true);
@@ -277,10 +293,22 @@ function AppContent() {
 
             <TransactionList
               transactions={filteredTransactions}
+              allTransactions={state.transactions}
               allCategories={state.categories}
               filters={state.filters}
               onFilterChange={setFilters}
+              onResetFilters={resetFilters}
+              columnWidths={state.columnWidths}
+              onColumnWidthsChange={setColumnWidths}
+              onResetColumnWidths={resetColumnWidths}
+              currentPage={state.tablePage}
+              onPageChange={setTablePage}
               onTogglePointed={togglePointed}
+              onInlineCategoryChange={(tx, newCat) => {
+                if (tx.category !== newCat) {
+                  updateTransaction({ id: tx.id, category: newCat });
+                }
+              }}
               onEditTransaction={tx => {
                 setEditingTransaction(tx);
                 setIsAddTxOpen(true);
@@ -335,6 +363,7 @@ function AppContent() {
             allTransactions={state.transactions}
             categoriesSpending={categoriesSpending}
             initialCategoryName={activeCategoryForChart}
+            onCategoryChange={catName => navigate('category-chart', { category: catName })}
             onOpenAddTx={() => {
               setEditingTransaction(null);
               setIsAddTxOpen(true);
@@ -455,8 +484,12 @@ function AppContent() {
         isOpen={!!quickCatTransaction}
         onClose={() => setQuickCatTransaction(null)}
         transaction={quickCatTransaction}
+        allTransactions={state.transactions}
         categories={state.categories}
         onSave={updatedTx => updateTransaction(updatedTx)}
+        onApplySimilar={(ids, category, subCategory, notes, isPointed) =>
+          batchUpdateCategory(ids, category, subCategory, notes, isPointed)
+        }
       />
 
       {/* Batch Category Modal for Groups of Transactions */}

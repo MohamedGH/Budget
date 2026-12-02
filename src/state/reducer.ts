@@ -1,4 +1,4 @@
-import { AppState, AppAction, INITIAL_FILTERS } from './types';
+import { AppState, AppAction, INITIAL_FILTERS, DEFAULT_COLUMN_WIDTHS } from './types';
 import { Transaction } from '../types';
 
 export { INITIAL_FILTERS };
@@ -158,18 +158,48 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         filters: { ...state.filters, ...action.payload },
+        tablePage: 1,
+      };
+
+    case 'RESET_FILTERS':
+      return {
+        ...state,
+        filters: INITIAL_FILTERS,
+        tablePage: 1,
+        toastMessage: 'Filtres réinitialisés',
       };
 
     case 'SET_PERIOD':
       return {
         ...state,
         filters: { ...state.filters, period: action.payload },
+        tablePage: 1,
       };
 
     case 'SET_CATEGORY_FILTER':
       return {
         ...state,
         filters: { ...state.filters, category: action.payload },
+        tablePage: 1,
+      };
+
+    case 'SET_COLUMN_WIDTHS':
+      return {
+        ...state,
+        columnWidths: { ...state.columnWidths, ...action.payload },
+      };
+
+    case 'RESET_COLUMN_WIDTHS':
+      return {
+        ...state,
+        columnWidths: DEFAULT_COLUMN_WIDTHS,
+        toastMessage: 'Largeur des colonnes réinitialisée',
+      };
+
+    case 'SET_TABLE_PAGE':
+      return {
+        ...state,
+        tablePage: Math.max(1, action.payload),
       };
 
     case 'RESET_DATA':
@@ -178,6 +208,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         transactions: action.payload.transactions,
         categories: action.payload.categories,
         filters: INITIAL_FILTERS,
+        tablePage: 1,
         toastMessage: 'Données réinitialisées avec succès',
       };
 

@@ -54,24 +54,45 @@ export function formatHash(route: AppRoute, params?: Record<string, string>): st
   return queryString ? `${hash}?${queryString}` : hash;
 }
 
+const STORAGE_KEY_ROUTE = 'budgetcraft_route_v3';
+
 export const RouterProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [routeState, setRouteState] = useState<RouteState>(() => {
-    if (typeof window !== 'undefined' && window.location.hash) {
-      return parseHash(window.location.hash);
+    if (typeof window !== 'undefined') {
+      if (window.location.hash && window.location.hash !== '#/' && window.location.hash !== '#') {
+        return parseHash(window.location.hash);
+      }
+      const savedHash = localStorage.getItem(STORAGE_KEY_ROUTE);
+      if (savedHash) {
+        return parseHash(savedHash);
+      }
     }
     return { route: 'dashboard', params: {}, hash: '#/dashboard' };
   });
 
   useEffect(() => {
     const handleHashChange = () => {
-      setRouteState(parseHash(window.location.hash));
+      const parsed = parseHash(window.location.hash);
+      setRouteState(parsed);
+      try {
+        localStorage.setItem(STORAGE_KEY_ROUTE, formatHash(parsed.route, parsed.params));
+      } catch {
+        // ignore storage errors
+      }
     };
 
     window.addEventListener('hashchange', handleHashChange);
-    
-    // Set initial hash if empty
-    if (!window.location.hash) {
-      window.location.hash = '#/dashboard';
+
+    // Sync initial hash with restored or default route
+    const targetHash = formatHash(routeState.route, routeState.params);
+    if (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/') {
+      window.location.hash = targetHash;
+    } else {
+      try {
+        localStorage.setItem(STORAGE_KEY_ROUTE, window.location.hash);
+      } catch {
+        // ignore storage errors
+      }
     }
 
     return () => window.removeEventListener('hashchange', handleHashChange);
@@ -79,6 +100,11 @@ export const RouterProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const navigate = useCallback((route: AppRoute, params?: Record<string, string>) => {
     const newHash = formatHash(route, params);
+    try {
+      localStorage.setItem(STORAGE_KEY_ROUTE, newHash);
+    } catch {
+      // ignore storage errors
+    }
     if (window.location.hash !== newHash) {
       window.location.hash = newHash;
     } else {

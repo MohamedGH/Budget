@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useReducer, useEffect, useMemo, ReactNode } from 'react';
-import { AppState, AppAction, INITIAL_FILTERS } from './types';
+import { AppState, AppAction, INITIAL_FILTERS, DEFAULT_COLUMN_WIDTHS } from './types';
 import { appReducer } from './reducer';
-import { Transaction, BudgetCategory, FilterOptions, PeriodFilter, FinancialStats, CategorySpending, MonthlyCashFlow } from '../types';
+import { Transaction, BudgetCategory, FilterOptions, PeriodFilter, FinancialStats, CategorySpending, MonthlyCashFlow, ColumnWidths } from '../types';
 import { INITIAL_CATEGORIES, RAW_SAMPLE_STATEMENT } from '../data/defaultData';
 import { parseBankStatement } from '../utils/bankParser';
 import {
@@ -18,6 +18,9 @@ import { errorManager } from '../errors/errorManager';
 
 const STORAGE_KEY_TRANSACTIONS = 'budgetcraft_transactions_v3';
 const STORAGE_KEY_CATEGORIES = 'budgetcraft_categories_v3';
+const STORAGE_KEY_FILTERS = 'budgetcraft_filters_v3';
+const STORAGE_KEY_COLUMN_WIDTHS = 'budgetcraft_column_widths_v3';
+const STORAGE_KEY_TABLE_PAGE = 'budgetcraft_table_page_v3';
 
 interface AppContextValue {
   state: AppState;
@@ -49,8 +52,12 @@ interface AppContextValue {
   setCategories: (categories: BudgetCategory[]) => void;
   updateCategoryLimit: (categoryId: string, newLimit: number) => void;
   setFilters: (filters: Partial<FilterOptions>) => void;
+  resetFilters: () => void;
   setPeriod: (period: PeriodFilter) => void;
   setCategoryFilter: (cat: string) => void;
+  setColumnWidths: (widths: Partial<ColumnWidths>) => void;
+  resetColumnWidths: () => void;
+  setTablePage: (page: number) => void;
   resetToDemoData: () => void;
   showToast: (msg: string) => void;
 }
@@ -109,10 +116,48 @@ function getInitialState(): AppState {
     }
   }
 
+  let initialFilters: FilterOptions = INITIAL_FILTERS;
+  let initialColumnWidths: ColumnWidths = DEFAULT_COLUMN_WIDTHS;
+  let initialTablePage = 1;
+
+  if (typeof window !== 'undefined') {
+    const savedFilters = localStorage.getItem(STORAGE_KEY_FILTERS);
+    if (savedFilters) {
+      const parsedFilters = errorManager.safeParse<Partial<FilterOptions>>(savedFilters, {});
+      if (parsedFilters && typeof parsedFilters === 'object') {
+        initialFilters = {
+          ...INITIAL_FILTERS,
+          ...parsedFilters,
+          operationTypes: Array.isArray(parsedFilters.operationTypes)
+            ? parsedFilters.operationTypes
+            : [],
+        };
+      }
+    }
+
+    const savedWidths = localStorage.getItem(STORAGE_KEY_COLUMN_WIDTHS);
+    if (savedWidths) {
+      const parsedWidths = errorManager.safeParse<Partial<ColumnWidths>>(savedWidths, {});
+      if (parsedWidths && typeof parsedWidths === 'object') {
+        initialColumnWidths = { ...DEFAULT_COLUMN_WIDTHS, ...parsedWidths };
+      }
+    }
+
+    const savedPage = localStorage.getItem(STORAGE_KEY_TABLE_PAGE);
+    if (savedPage) {
+      const num = parseInt(savedPage, 10);
+      if (Number.isFinite(num) && num >= 1) {
+        initialTablePage = num;
+      }
+    }
+  }
+
   return {
     transactions: initialTransactions,
     categories: initialCategories,
-    filters: INITIAL_FILTERS,
+    filters: initialFilters,
+    columnWidths: initialColumnWidths,
+    tablePage: initialTablePage,
     toastMessage: null,
   };
 }
@@ -137,6 +182,33 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       errorManager.report(err instanceof Error ? err : 'LocalStorage write error', 'warning');
     }
   }, [state.categories]);
+
+  // Sync filters to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_FILTERS, JSON.stringify(state.filters));
+    } catch (err) {
+      errorManager.report(err instanceof Error ? err : 'LocalStorage write error', 'warning');
+    }
+  }, [state.filters]);
+
+  // Sync column widths to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_COLUMN_WIDTHS, JSON.stringify(state.columnWidths));
+    } catch (err) {
+      errorManager.report(err instanceof Error ? err : 'LocalStorage write error', 'warning');
+    }
+  }, [state.columnWidths]);
+
+  // Sync table page to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_TABLE_PAGE, String(state.tablePage));
+    } catch (err) {
+      errorManager.report(err instanceof Error ? err : 'LocalStorage write error', 'warning');
+    }
+  }, [state.tablePage]);
 
   // Auto-hide toast after 3.5s
   useEffect(() => {
@@ -263,12 +335,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     dispatch({ type: 'SET_FILTERS', payload: filters });
   };
 
+  const resetFilters = () => {
+    dispatch({ type: 'RESET_FILTERS' });
+  };
+
   const setPeriod = (period: PeriodFilter) => {
     dispatch({ type: 'SET_PERIOD', payload: period });
   };
 
   const setCategoryFilter = (cat: string) => {
     dispatch({ type: 'SET_CATEGORY_FILTER', payload: cat });
+  };
+
+  const setColumnWidths = (widths: Partial<ColumnWidths>) => {
+    dispatch({ type: 'SET_COLUMN_WIDTHS', payload: widths });
+  };
+
+  const resetColumnWidths = () => {
+    dispatch({ type: 'RESET_COLUMN_WIDTHS' });
+  };
+
+  const setTablePage = (page: number) => {
+    dispatch({ type: 'SET_TABLE_PAGE', payload: page });
   };
 
   const resetToDemoData = () => {
@@ -310,8 +398,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setCategories,
         updateCategoryLimit,
         setFilters,
+        resetFilters,
         setPeriod,
         setCategoryFilter,
+        setColumnWidths,
+        resetColumnWidths,
+        setTablePage,
         resetToDemoData,
         showToast,
       }}

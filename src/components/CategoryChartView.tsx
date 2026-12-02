@@ -49,6 +49,7 @@ interface CategoryChartViewProps {
   allTransactions?: Transaction[];
   categoriesSpending: CategorySpending[];
   initialCategoryName?: string;
+  onCategoryChange?: (categoryName: string) => void;
   onOpenAddTx: () => void;
   onOpenBudgets: () => void;
   onQuickEditTx: (tx: Transaction) => void;
@@ -60,6 +61,7 @@ export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
   allTransactions,
   categoriesSpending,
   initialCategoryName = 'Travaux',
+  onCategoryChange,
   onOpenAddTx,
   onOpenBudgets,
   onQuickEditTx,
@@ -77,6 +79,13 @@ export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
       setSelectedCategoryName(initialCategoryName);
     }
   }, [initialCategoryName, categories]);
+
+  const handleSelectCategory = (catName: string) => {
+    setSelectedCategoryName(catName);
+    if (onCategoryChange) {
+      onCategoryChange(catName);
+    }
+  };
 
   const selectedCategoryObj = useMemo(() => {
     return categories.find(c => c.name.toLowerCase() === selectedCategoryName.toLowerCase()) || categories[0];
@@ -228,7 +237,7 @@ export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
             <select
               id="select-active-category-chart"
               value={selectedCategoryName}
-              onChange={e => setSelectedCategoryName(e.target.value)}
+              onChange={e => handleSelectCategory(e.target.value)}
               className="bg-slate-50 border border-slate-200 text-xs font-bold rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer shadow-2xs"
             >
               {categories.map(c => (
@@ -247,7 +256,7 @@ export const CategoryChartView: React.FC<CategoryChartViewProps> = ({
             return (
               <button
                 key={c.id}
-                onClick={() => setSelectedCategoryName(c.name)}
+                onClick={() => handleSelectCategory(c.name)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer border ${
                   isSelected
                     ? 'bg-slate-900 text-white border-slate-900 shadow-xs'

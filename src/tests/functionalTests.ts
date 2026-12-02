@@ -10,9 +10,11 @@ import {
   formatCurrency,
   getAvailableMonths,
   getLatestTransactionMonth,
+  detectOperationType,
+  getSimilarTransactions,
 } from '../utils/budgetCalculations';
 import { appReducer, INITIAL_FILTERS } from '../state/reducer';
-import { AppState } from '../state/types';
+import { AppState, DEFAULT_COLUMN_WIDTHS } from '../state/types';
 import { Result } from '../errors/result';
 import { errorManager } from '../errors/errorManager';
 import { parseHash, formatHash } from '../router/RouterContext';
@@ -140,6 +142,8 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
           ],
           categories: INITIAL_CATEGORIES,
           filters: INITIAL_FILTERS,
+          columnWidths: DEFAULT_COLUMN_WIDTHS,
+          tablePage: 1,
           toastMessage: null,
         };
 
@@ -204,6 +208,8 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
           ],
           categories: INITIAL_CATEGORIES,
           filters: INITIAL_FILTERS,
+          columnWidths: DEFAULT_COLUMN_WIDTHS,
+          tablePage: 1,
           toastMessage: null,
         };
 
@@ -502,6 +508,8 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
           transactions: [recentTxList[0]],
           categories: INITIAL_CATEGORIES,
           filters: { ...INITIAL_FILTERS, period: '2026-07' },
+          columnWidths: DEFAULT_COLUMN_WIDTHS,
+          tablePage: 1,
           toastMessage: null,
         };
         const afterAdd = appReducer(stateWithOldMonth, {
@@ -553,6 +561,134 @@ export function runAllFunctionalTests(): TestSuiteResult[] {
 
     suites.push({
       suiteName: '7. Correction Virements Émis, Périodes Récentes & CSV',
+      passed: tests.every(t => t.passed),
+      tests,
+      totalPassed: tests.filter(t => t.passed).length,
+      totalFailed: tests.filter(t => !t.passed).length,
+      durationMs: performance.now() - suiteStart,
+    });
+  }
+
+  // =========================================================================
+  // SUITE 8: Colonnes Redimensionnables, État App, Type d'Opération & Reclassement
+  // =========================================================================
+  {
+    const suiteStart = performance.now();
+    const tests: TestCaseResult[] = [];
+
+    // Test 8.1: Détection & filtrage multi-critères par type d'opération
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const sampleTxs: Transaction[] = [
+          { id: 'op1', date: '2026-12-01', label: 'CARTE X0374 01/12 AUCHAN', category: 'Vie quotidienne', amount: -45, isPointed: true, currency: 'EUR' },
+          { id: 'op2', date: '2026-12-01', label: 'CARTE X0374 RETRAIT DAB CASH SERVICES', category: 'Retraits', amount: -70, isPointed: true, currency: 'EUR' },
+          { id: 'op3', date: '2026-12-01', label: 'VIR EMIS POUR: LOYER', category: 'Virements émis', amount: -800, isPointed: true, currency: 'EUR' },
+          { id: 'op4', date: '2026-12-01', label: 'PRELEVEMENT EUROPEEN DE: SFR', category: 'Abonnements et téléphonie', amount: -15, isPointed: true, currency: 'EUR' },
+          { id: 'op5', date: '2026-12-01', label: 'FRAIS PAIEMENT HORS ZONE EURO CARTE X0374', category: 'Services financiers / professionnels', amount: -2.5, isPointed: true, currency: 'EUR' },
+        ];
+
+        expect(detectOperationType(sampleTxs[0]) === 'card', 'AUCHAN par carte doit être détecté comme "card"');
+        expect(detectOperationType(sampleTxs[1]) === 'withdrawal', 'RETRAIT DAB doit être détecté comme "withdrawal"');
+        expect(detectOperationType(sampleTxs[2]) === 'transfer_out', 'VIR EMIS doit être détecté comme "transfer_out"');
+        expect(detectOperationType(sampleTxs[3]) === 'direct_debit', 'PRELEVEMENT doit être détecté comme "direct_debit"');
+        expect(detectOperationType(sampleTxs[4]) === 'bank_fee', 'FRAIS PAIEMENT CARTE doit être détecté comme "bank_fee"');
+
+        const filteredCombo = filterTransactions(sampleTxs, {
+          ...INITIAL_FILTERS,
+          operationTypes: ['withdrawal', 'transfer_out'],
+        });
+        expect(
+          filteredCombo.length === 2 &&
+            filteredCombo.some(t => t.id === 'op2') &&
+            filteredCombo.some(t => t.id === 'op3'),
+          'Le filtre combiné Retrait DAB + Virement émis doit retourner exactement op2 et op3'
+        );
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Détection et filtrage combiné par type d\'opération (Carte, Retrait, Virement, Prélèvement, Frais)',
+        category: 'Filtres Opérations',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 6,
+      });
+    }
+
+    // Test 8.2: Redimensionnement des colonnes & conservation d'état
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const baseState: AppState = {
+          transactions: [],
+          categories: INITIAL_CATEGORIES,
+          filters: INITIAL_FILTERS,
+          columnWidths: DEFAULT_COLUMN_WIDTHS,
+          tablePage: 1,
+          toastMessage: null,
+        };
+
+        const resized = appReducer(baseState, {
+          type: 'SET_COLUMN_WIDTHS',
+          payload: { label: 460, category: 250 },
+        });
+        expect(resized.columnWidths.label === 460 && resized.columnWidths.category === 250, 'Les largeurs de colonnes modifiées doivent être enregistrées');
+
+        const paged = appReducer(resized, { type: 'SET_TABLE_PAGE', payload: 3 });
+        expect(paged.tablePage === 3, 'La page active doit être conservée dans le state');
+
+        const resetCols = appReducer(paged, { type: 'RESET_COLUMN_WIDTHS' });
+        expect(resetCols.columnWidths.label === DEFAULT_COLUMN_WIDTHS.label, 'RESET_COLUMN_WIDTHS doit restaurer les largeurs par défaut');
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Actions reducer pour redimensionnement des colonnes et conservation de page',
+        category: 'État & Colonnes',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 3,
+      });
+    }
+
+    // Test 8.3: Détection d'opérations similaires pour reclassement en un clic
+    {
+      const tStart = performance.now();
+      let passed = true;
+      let msg = '';
+      try {
+        const txs: Transaction[] = [
+          { id: 's1', date: '2026-07-04', label: 'CARTE X0374 04/07 ADEO*LEROY MERLIN', category: 'Vie quotidienne', amount: -50, isPointed: false, currency: 'EUR' },
+          { id: 's2', date: '2026-06-29', label: 'CARTE X0374 29/06 ADEO*LEROY MERLIN', category: 'Vie quotidienne', amount: -88, isPointed: false, currency: 'EUR' },
+          { id: 's3', date: '2026-06-28', label: 'CARTE X0374 28/06 AUCHAN 0023M', category: 'Vie quotidienne', amount: -32, isPointed: false, currency: 'EUR' },
+        ];
+        const similar = getSimilarTransactions(txs[0], txs);
+        expect(similar.length === 1 && similar[0].id === 's2', 'getSimilarTransactions doit trouver s2 (Leroy Merlin) sans inclure s3 (Auchan)');
+      } catch (e: any) {
+        passed = false;
+        msg = e.message;
+      }
+      tests.push({
+        name: 'Correspondance des opérations similaires pour reclassement rapide par lot',
+        category: 'Reclassement',
+        passed,
+        message: msg,
+        durationMs: performance.now() - tStart,
+        assertionsCount: 1,
+      });
+    }
+
+    suites.push({
+      suiteName: '8. Colonnes Redimensionnables, État App, Types d\'Opération & Reclassement',
       passed: tests.every(t => t.passed),
       tests,
       totalPassed: tests.filter(t => t.passed).length,

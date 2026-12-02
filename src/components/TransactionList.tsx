@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Search,
   CheckCircle2,
@@ -15,18 +15,48 @@ import {
   ChevronRight,
   Info,
   Tags,
-  Tag
+  Tag,
+  RotateCcw,
+  Columns3,
+  CreditCard,
+  Banknote,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Receipt,
+  Building2,
+  Layers,
 } from 'lucide-react';
-import { Transaction, FilterOptions, BudgetCategory } from '../types';
-import { formatCurrency, formatDate } from '../utils/budgetCalculations';
+import {
+  Transaction,
+  FilterOptions,
+  BudgetCategory,
+  OperationType,
+  TableColumnKey,
+  ColumnWidths,
+} from '../types';
+import { DEFAULT_COLUMN_WIDTHS } from '../state/types';
+import {
+  formatCurrency,
+  formatDate,
+  OPERATION_TYPE_OPTIONS,
+  detectOperationType,
+} from '../utils/budgetCalculations';
 import { getCategoryColor } from './CategoryIcon';
 
 interface TransactionListProps {
   transactions: Transaction[];
+  allTransactions?: Transaction[];
   allCategories: BudgetCategory[];
   filters: FilterOptions;
-  onFilterChange: (filters: FilterOptions) => void;
+  onFilterChange: (filters: Partial<FilterOptions>) => void;
+  onResetFilters?: () => void;
+  columnWidths?: ColumnWidths;
+  onColumnWidthsChange?: (widths: Partial<ColumnWidths>) => void;
+  onResetColumnWidths?: () => void;
+  currentPage?: number;
+  onPageChange?: (page: number) => void;
   onTogglePointed: (id: string) => void;
+  onInlineCategoryChange?: (tx: Transaction, newCategory: string) => void;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => void;
   onBatchDelete: (ids: string[]) => void;
@@ -37,12 +67,41 @@ interface TransactionListProps {
   onBatchCategorize?: (selectedTransactions: Transaction[]) => void;
 }
 
+const MIN_COL_WIDTH: Record<TableColumnKey, number> = {
+  date: 92,
+  label: 180,
+  category: 145,
+  amount: 96,
+  isPointed: 72,
+  actions: 96,
+};
+
+const MAX_COL_WIDTH = 720;
+
+const OP_TYPE_ICONS: Record<OperationType, React.ReactNode> = {
+  card: <CreditCard className="w-3 h-3" />,
+  withdrawal: <Banknote className="w-3 h-3" />,
+  transfer_out: <ArrowUpRight className="w-3 h-3" />,
+  transfer_in: <ArrowDownLeft className="w-3 h-3" />,
+  direct_debit: <Receipt className="w-3 h-3" />,
+  bank_fee: <Building2 className="w-3 h-3" />,
+  other: <Layers className="w-3 h-3" />,
+};
+
 export const TransactionList: React.FC<TransactionListProps> = ({
   transactions,
+  allTransactions,
   allCategories,
   filters,
   onFilterChange,
+  onResetFilters,
+  columnWidths: externalColumnWidths,
+  onColumnWidthsChange,
+  onResetColumnWidths,
+  currentPage: externalPage,
+  onPageChange,
   onTogglePointed,
+  onInlineCategoryChange,
   onEditTransaction,
   onDeleteTransaction,
   onBatchDelete,
@@ -53,13 +112,108 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   onBatchCategorize,
 }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [localPage, setLocalPage] = useState<number>(1);
+  const [localWidths, setLocalWidths] = useState<ColumnWidths>(DEFAULT_COLUMN_WIDTHS);
+  const [resizingCol, setResizingCol] = useState<TableColumnKey | null>(null);
   const itemsPerPage = 20;
 
-  // Reset to page 1 when filters change
+  const columnWidths = externalColumnWidths || localWidths;
+  const currentPage = externalPage ?? localPage;
+
+  const setCurrentPage = (page: number) => {
+    if (onPageChange) {
+      onPageChange(page);
+    } else {
+      setLocalPage(page);
+    }
+  };
+
+  const updateWidths = (patch: Partial<ColumnWidths>) => {
+    if (onColumnWidthsChange) {
+      onColumnWidthsChange(patch);
+    } else {
+      setLocalWidths(prev => ({ ...prev, ...patch }));
+    }
+  };
+
+  const handleResetWidths = () => {
+    if (onResetColumnWidths) {
+      onResetColumnWidths();
+    } else {
+      setLocalWidths(DEFAULT_COLUMN_WIDTHS);
+    }
+  };
+
+  const isColumnsCustomized = useMemo(() => {
+    return (Object.keys(DEFAULT_COLUMN_WIDTHS) as TableColumnKey[]).some(
+      key => columnWidths[key] !== DEFAULT_COLUMN_WIDTHS[key]
+    );
+  }, [columnWidths]);
+
+  const dragStateRef = useRef<{
+    col: TableColumnKey;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
+
   useEffect(() => {
-    setCurrentPage(1);
-  }, [filters.period, filters.category, filters.type, filters.search, filters.reconciledStatus, filters.customStartDate, filters.customEndDate]);
+    if (!resizingCol) return;
+
+    const handleMove = (clientX: number) => {
+      const drag = dragStateRef.current;
+      if (!drag) return;
+      const delta = clientX - drag.startX;
+      const nextWidth = Math.max(
+        MIN_COL_WIDTH[drag.col],
+        Math.min(MAX_COL_WIDTH, Math.round(drag.startWidth + delta))
+      );
+      updateWidths({ [drag.col]: nextWidth });
+    };
+
+    const onMouseMove = (e: MouseEvent) => handleMove(e.clientX);
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches[0]) handleMove(e.touches[0].clientX);
+    };
+
+    const stopDrag = () => {
+      dragStateRef.current = null;
+      setResizingCol(null);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', stopDrag);
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', stopDrag);
+
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', stopDrag);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', stopDrag);
+    };
+  }, [resizingCol]);
+
+  const startResize = (
+    col: TableColumnKey,
+    e: React.MouseEvent | React.TouchEvent
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    dragStateRef.current = {
+      col,
+      startX: clientX,
+      startWidth: columnWidths[col],
+    };
+    setResizingCol(col);
+  };
 
   // Prune selection IDs that are no longer in the visible transactions list
   const visibleIdSet = useMemo(() => new Set(transactions.map(t => t.id)), [transactions]);
@@ -70,6 +224,41 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     });
     return next;
   }, [selectedIds, visibleIdSet]);
+
+  // Operation type counts across allTransactions (or visible if omitted)
+  const opTypeCounts = useMemo(() => {
+    const counts: Record<OperationType, number> = {
+      card: 0,
+      withdrawal: 0,
+      transfer_out: 0,
+      transfer_in: 0,
+      direct_debit: 0,
+      bank_fee: 0,
+      other: 0,
+    };
+    const source = allTransactions || transactions;
+    source.forEach(tx => {
+      counts[detectOperationType(tx)] += 1;
+    });
+    return counts;
+  }, [allTransactions, transactions]);
+
+  const activeOpTypes = filters.operationTypes || [];
+
+  const toggleOperationType = (opType: OperationType) => {
+    const current = filters.operationTypes || [];
+    const exists = current.includes(opType);
+    const next = exists ? current.filter(t => t !== opType) : [...current, opType];
+    onFilterChange({ operationTypes: next });
+  };
+
+  const hasActiveFilters =
+    filters.period !== 'all' ||
+    filters.category !== 'all' ||
+    filters.type !== 'all' ||
+    activeOpTypes.length > 0 ||
+    filters.reconciledStatus !== 'all' ||
+    filters.search.trim().length > 0;
 
   // Toggle selection
   const toggleSelectAll = () => {
@@ -101,6 +290,41 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   const selectedCount = activeSelectedIds.size;
   const isAllSelected = transactions.length > 0 && selectedCount === transactions.length;
 
+  const totalTableWidth =
+    44 +
+    columnWidths.date +
+    columnWidths.label +
+    columnWidths.category +
+    columnWidths.amount +
+    columnWidths.isPointed +
+    columnWidths.actions;
+
+  const renderResizeHandle = (col: TableColumnKey, label: string) => (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Redimensionner la colonne ${label}`}
+      onMouseDown={e => startResize(col, e)}
+      onTouchStart={e => startResize(col, e)}
+      onDoubleClick={e => {
+        e.stopPropagation();
+        updateWidths({ [col]: DEFAULT_COLUMN_WIDTHS[col] });
+      }}
+      title="Glisser pour redimensionner (double-clic pour réinitialiser)"
+      className={`absolute top-0 right-0 h-full w-2 cursor-col-resize flex items-center justify-center group z-10 ${
+        resizingCol === col ? 'bg-blue-500/20' : ''
+      }`}
+    >
+      <div
+        className={`w-[2px] h-4 rounded-full transition-colors ${
+          resizingCol === col
+            ? 'bg-blue-600 h-full'
+            : 'bg-slate-200 group-hover:bg-blue-500'
+        }`}
+      />
+    </div>
+  );
+
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
       {/* 1. Filter and search toolbar */}
@@ -112,14 +336,14 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             <input
               id="input-search-transactions"
               type="text"
-              placeholder="Rechercher par commerçant, mot-clé, montant..."
+              placeholder="Rechercher par commerçant, mot-clé, montant, note..."
               value={filters.search}
-              onChange={e => onFilterChange({ ...filters, search: e.target.value })}
-              className="w-full pl-9 pr-4 py-2 bg-white text-xs rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-slate-400"
+              onChange={e => onFilterChange({ search: e.target.value })}
+              className="w-full pl-9 pr-7 py-2 bg-white text-xs rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-slate-400"
             />
             {filters.search && (
               <button
-                onClick={() => onFilterChange({ ...filters, search: '' })}
+                onClick={() => onFilterChange({ search: '' })}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1 cursor-pointer"
               >
                 ✕
@@ -129,10 +353,10 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
           {/* Quick Filters */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Type tabs */}
+            {/* Flow Type tabs (Tous / Dépenses / Revenus) */}
             <div className="flex items-center bg-white p-0.5 rounded-lg border border-slate-200 text-xs">
               <button
-                onClick={() => onFilterChange({ ...filters, type: 'all' })}
+                onClick={() => onFilterChange({ type: 'all' })}
                 className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
                   filters.type === 'all'
                     ? 'bg-slate-900 text-white font-semibold'
@@ -142,7 +366,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 Tous
               </button>
               <button
-                onClick={() => onFilterChange({ ...filters, type: 'expense' })}
+                onClick={() => onFilterChange({ type: 'expense' })}
                 className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
                   filters.type === 'expense'
                     ? 'bg-rose-600 text-white font-semibold'
@@ -152,7 +376,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 Dépenses
               </button>
               <button
-                onClick={() => onFilterChange({ ...filters, type: 'income' })}
+                onClick={() => onFilterChange({ type: 'income' })}
                 className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
                   filters.type === 'income'
                     ? 'bg-emerald-600 text-white font-semibold'
@@ -169,7 +393,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               <select
                 id="select-category-filter"
                 value={filters.category}
-                onChange={e => onFilterChange({ ...filters, category: e.target.value })}
+                onChange={e => onFilterChange({ category: e.target.value })}
                 className="bg-white border border-slate-200 text-xs rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium cursor-pointer"
               >
                 <option value="all">Toutes catégories</option>
@@ -191,7 +415,6 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               value={filters.reconciledStatus}
               onChange={e =>
                 onFilterChange({
-                  ...filters,
                   reconciledStatus: e.target.value as 'all' | 'reconciled' | 'pending',
                 })
               }
@@ -202,11 +425,10 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               <option value="pending">○ Non pointées</option>
             </select>
 
-            {/* Sort Field */}
+            {/* Sort Order */}
             <button
               onClick={() =>
                 onFilterChange({
-                  ...filters,
                   sortOrder: filters.sortOrder === 'asc' ? 'desc' : 'asc',
                 })
               }
@@ -216,6 +438,83 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
               <span>{filters.sortOrder === 'asc' ? 'Plus ancien' : 'Plus récent'}</span>
             </button>
+          </div>
+        </div>
+
+        {/* 1b. Operation Type Multi-Filter Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 mr-1">
+              Type d&apos;opération :
+            </span>
+            <button
+              id="filter-op-all"
+              type="button"
+              onClick={() => onFilterChange({ operationTypes: [] })}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                activeOpTypes.length === 0
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              Tous types
+            </button>
+
+            {OPERATION_TYPE_OPTIONS.map(opt => {
+              const isSelected = activeOpTypes.includes(opt.value);
+              const count = opTypeCounts[opt.value] || 0;
+              return (
+                <button
+                  key={opt.value}
+                  id={`filter-op-${opt.value}`}
+                  type="button"
+                  onClick={() => toggleOperationType(opt.value)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                  title={`Filtrer : ${opt.label} (sélection multiple possible)`}
+                >
+                  {OP_TYPE_ICONS[opt.value]}
+                  <span>{opt.shortLabel}</span>
+                  <span
+                    className={`text-[10px] px-1 rounded ${
+                      isSelected ? 'bg-blue-500 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isColumnsCustomized && (
+              <button
+                id="btn-reset-columns"
+                type="button"
+                onClick={handleResetWidths}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                title="Réinitialiser la largeur des colonnes"
+              >
+                <Columns3 className="w-3 h-3" />
+                <span>Réinitialiser colonnes</span>
+              </button>
+            )}
+            {hasActiveFilters && onResetFilters && (
+              <button
+                id="btn-reset-filters"
+                type="button"
+                onClick={onResetFilters}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 transition-colors cursor-pointer"
+                title="Effacer tous les filtres actifs"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Réinitialiser filtres</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -236,7 +535,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   className="px-2.5 py-1 bg-blue-600 text-white rounded font-medium hover:bg-blue-700 transition-colors flex items-center gap-1 cursor-pointer shadow-xs"
                 >
                   <Tags className="w-3.5 h-3.5" />
-                  <span>Changer la catégorie ({selectedCount})</span>
+                  <span>Reclasser la sélection ({selectedCount})</span>
                 </button>
               )}
               <button
@@ -275,12 +574,24 @@ export const TransactionList: React.FC<TransactionListProps> = ({
         )}
       </div>
 
-      {/* 3. Transactions Table */}
+      {/* 3. Resizable Transactions Table */}
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs text-slate-700">
-          <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase font-bold tracking-wider border-b border-slate-200">
+        <table
+          className="w-full table-fixed text-left text-xs text-slate-700 border-collapse"
+          style={{ minWidth: `${totalTableWidth}px` }}
+        >
+          <colgroup>
+            <col style={{ width: '44px' }} />
+            <col style={{ width: `${columnWidths.date}px` }} />
+            <col style={{ width: `${columnWidths.label}px` }} />
+            <col style={{ width: `${columnWidths.category}px` }} />
+            <col style={{ width: `${columnWidths.amount}px` }} />
+            <col style={{ width: `${columnWidths.isPointed}px` }} />
+            <col style={{ width: `${columnWidths.actions}px` }} />
+          </colgroup>
+          <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase font-bold tracking-wider border-b border-slate-200 select-none">
             <tr>
-              <th className="p-3 w-10 text-center">
+              <th className="p-3 text-center">
                 <button
                   onClick={toggleSelectAll}
                   className="text-slate-400 hover:text-slate-700 cursor-pointer"
@@ -293,12 +604,30 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   )}
                 </button>
               </th>
-              <th className="p-3 w-28">Date</th>
-              <th className="p-3">Libellé / Bénéficiaire</th>
-              <th className="p-3 w-40">Catégorie</th>
-              <th className="p-3 w-32 text-right">Montant</th>
-              <th className="p-3 w-20 text-center">Pointée</th>
-              <th className="p-3 w-24 text-right">Actions</th>
+              <th className="p-3 relative overflow-hidden">
+                <span className="truncate block pr-2">Date</span>
+                {renderResizeHandle('date', 'Date')}
+              </th>
+              <th className="p-3 relative overflow-hidden">
+                <span className="truncate block pr-2">Libellé / Bénéficiaire</span>
+                {renderResizeHandle('label', 'Libellé')}
+              </th>
+              <th className="p-3 relative overflow-hidden">
+                <span className="truncate block pr-2">Catégorie (Reclasser)</span>
+                {renderResizeHandle('category', 'Catégorie')}
+              </th>
+              <th className="p-3 relative overflow-hidden text-right">
+                <span className="truncate block pr-2">Montant</span>
+                {renderResizeHandle('amount', 'Montant')}
+              </th>
+              <th className="p-3 relative overflow-hidden text-center">
+                <span className="truncate block pr-1">Pointée</span>
+                {renderResizeHandle('isPointed', 'Pointée')}
+              </th>
+              <th className="p-3 relative overflow-hidden text-right">
+                <span className="truncate block pr-2">Actions</span>
+                {renderResizeHandle('actions', 'Actions')}
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -309,15 +638,26 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                     <Info className="w-8 h-8 text-slate-300" />
                     <p className="font-semibold text-slate-700">Aucune opération trouvée</p>
                     <p className="text-xs text-slate-400">
-                      Essayez de réinitialiser vos filtres ou d'importer un nouveau relevé.
+                      Essayez de réinitialiser vos filtres ou d&apos;importer un nouveau relevé.
                     </p>
-                    <button
-                      onClick={onOpenAddTx}
-                      className="mt-2 inline-flex items-center gap-1.5 text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 cursor-pointer shadow-sm shadow-blue-200"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Ajouter une opération</span>
-                    </button>
+                    <div className="flex items-center gap-2 mt-2">
+                      {hasActiveFilters && onResetFilters && (
+                        <button
+                          onClick={onResetFilters}
+                          className="inline-flex items-center gap-1.5 text-xs bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-200 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Réinitialiser les filtres</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={onOpenAddTx}
+                        className="inline-flex items-center gap-1.5 text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 cursor-pointer shadow-sm shadow-blue-200"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Ajouter une opération</span>
+                      </button>
+                    </div>
                   </div>
                 </td>
               </tr>
@@ -326,6 +666,8 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 const isSelected = activeSelectedIds.has(tx.id);
                 const isIncome = tx.amount >= 0;
                 const catColor = getCategoryColor(tx.category);
+                const opType = detectOperationType(tx);
+                const opOption = OPERATION_TYPE_OPTIONS.find(o => o.value === opType);
 
                 return (
                   <tr
@@ -349,57 +691,98 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                     </td>
 
                     {/* Date */}
-                    <td className="p-3 font-medium text-slate-900 whitespace-nowrap">
+                    <td className="p-3 font-medium text-slate-900 whitespace-nowrap overflow-hidden text-ellipsis">
                       {formatDate(tx.date)}
                       {tx.bookingDate && tx.bookingDate !== tx.date && (
-                        <div className="text-[10px] text-slate-400">
+                        <div className="text-[10px] text-slate-400 truncate">
                           Val: {formatDate(tx.bookingDate)}
                         </div>
                       )}
                     </td>
 
                     {/* Label & Description */}
-                    <td className="p-3">
-                      <div className="font-semibold text-slate-900">{tx.label}</div>
+                    <td className="p-3 overflow-hidden">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px] font-semibold shrink-0 border border-slate-200/70"
+                          title={`Type d'opération : ${opOption?.label || 'Autre'}`}
+                        >
+                          {OP_TYPE_ICONS[opType]}
+                          <span className="hidden sm:inline">{opOption?.shortLabel}</span>
+                        </span>
+                        <span className="font-semibold text-slate-900 truncate" title={tx.label}>
+                          {tx.label}
+                        </span>
+                      </div>
                       {tx.rawDescription && tx.rawDescription !== tx.label && (
                         <div
-                          className="text-[11px] text-slate-400 truncate max-w-sm"
+                          className="text-[11px] text-slate-400 truncate mt-0.5"
                           title={tx.rawDescription}
                         >
                           {tx.rawDescription}
                         </div>
                       )}
                       {tx.notes && (
-                        <div className="text-[10px] text-blue-700 bg-blue-50 rounded px-1.5 py-0.5 mt-0.5 inline-block border border-blue-200/60">
+                        <div
+                          className="text-[10px] text-blue-700 bg-blue-50 rounded px-1.5 py-0.5 mt-0.5 inline-block border border-blue-200/60 max-w-full truncate"
+                          title={tx.notes}
+                        >
                           Note: {tx.notes}
                         </div>
                       )}
                     </td>
 
-                    {/* Category badge */}
-                    <td className="p-3">
-                      <button
-                        type="button"
-                        onClick={() => onQuickCategorize && onQuickCategorize(tx)}
-                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold uppercase bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 cursor-pointer transition-colors"
-                        title="Cliquer pour changer la catégorie ou ajouter un justificatif"
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: catColor }}
-                        />
-                        <span className="truncate max-w-[120px]">{tx.category}</span>
-                        <Tag className="w-2.5 h-2.5 text-slate-400" />
-                      </button>
+                    {/* Inline Category Reclassification + Quick Details */}
+                    <td className="p-3 overflow-hidden">
+                      <div className="flex items-center gap-1 min-w-0">
+                        {onInlineCategoryChange ? (
+                          <div className="relative flex items-center flex-1 min-w-0 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-full px-2 py-0.5 transition-colors">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0 mr-1.5"
+                              style={{ backgroundColor: catColor }}
+                            />
+                            <select
+                              aria-label={`Reclasser ${tx.label} dans une catégorie`}
+                              value={tx.category}
+                              onChange={e => onInlineCategoryChange(tx, e.target.value)}
+                              className="w-full min-w-0 bg-transparent text-[11px] font-bold text-slate-800 focus:outline-none cursor-pointer truncate pr-1"
+                              title="Cliquer pour reclasser directement cette opération dans une autre catégorie"
+                            >
+                              {allCategories.map(cat => (
+                                <option key={cat.id} value={cat.name}>
+                                  {cat.name}
+                                </option>
+                              ))}
+                              {!allCategories.some(cat => cat.name === tx.category) && (
+                                <option value={tx.category}>{tx.category}</option>
+                              )}
+                            </select>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onQuickCategorize && onQuickCategorize(tx)}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold uppercase bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 cursor-pointer transition-colors max-w-full"
+                            title="Cliquer pour reclasser l'opération"
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: catColor }}
+                            />
+                            <span className="truncate">{tx.category}</span>
+                            <Tag className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                          </button>
+                        )}
+                      </div>
                       {tx.subCategory && (
-                        <div className="text-[10px] text-slate-400 pl-3.5 mt-0.5 truncate">
+                        <div className="text-[10px] text-slate-400 pl-3 mt-0.5 truncate" title={tx.subCategory}>
                           {tx.subCategory}
                         </div>
                       )}
                     </td>
 
                     {/* Amount */}
-                    <td className="p-3 text-right whitespace-nowrap">
+                    <td className="p-3 text-right whitespace-nowrap overflow-hidden text-ellipsis">
                       <span
                         className={`text-sm font-extrabold ${
                           isIncome ? 'text-emerald-600' : 'text-slate-900'
@@ -432,7 +815,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                           <button
                             onClick={() => onQuickCategorize(tx)}
                             className="p-1 rounded text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
-                            title="Changer la catégorie / justificatif (retrait)"
+                            title="Reclasser avec justificatif / opérations similaires"
                           >
                             <Tag className="w-3.5 h-3.5" />
                           </button>
@@ -467,15 +850,21 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
       {/* 4. Pagination & Summary footer */}
       <div className="p-4 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-500">
-        <div>
-          Affichage de <span className="font-semibold text-slate-800">{displayedTransactions.length}</span> sur{' '}
-          <span className="font-semibold text-slate-800">{transactions.length}</span> opération{transactions.length > 1 ? 's' : ''}
+        <div className="flex flex-wrap items-center gap-2">
+          <span>
+            Affichage de <span className="font-semibold text-slate-800">{displayedTransactions.length}</span> sur{' '}
+            <span className="font-semibold text-slate-800">{transactions.length}</span> opération{transactions.length > 1 ? 's' : ''}
+          </span>
+          <span className="hidden md:inline text-slate-300">•</span>
+          <span className="hidden md:inline text-[11px] text-slate-400">
+            Glissez les bordures d&apos;en-tête pour redimensionner les colonnes
+          </span>
         </div>
 
         {totalPages > 1 && (
           <div className="flex items-center gap-2 self-center">
             <button
-              onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+              onClick={() => setCurrentPage(Math.max(1, validPage - 1))}
               disabled={validPage === 1}
               className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               title="Page précédente"
@@ -486,7 +875,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               Page {validPage} sur {totalPages}
             </span>
             <button
-              onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+              onClick={() => setCurrentPage(Math.min(totalPages, validPage + 1))}
               disabled={validPage === totalPages}
               className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               title="Page suivante"

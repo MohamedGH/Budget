@@ -30,12 +30,32 @@ export type PeriodFilter =
   | 'custom'
   | (string & {});
 
+export type OperationType =
+  | 'card'
+  | 'withdrawal'
+  | 'transfer_out'
+  | 'transfer_in'
+  | 'direct_debit'
+  | 'bank_fee'
+  | 'other';
+
+export type TableColumnKey =
+  | 'date'
+  | 'label'
+  | 'category'
+  | 'amount'
+  | 'isPointed'
+  | 'actions';
+
+export type ColumnWidths = Record<TableColumnKey, number>;
+
 export interface FilterOptions {
   period: PeriodFilter;
   customStartDate?: string;
   customEndDate?: string;
   category: string; // 'all' or category name
   type: 'all' | 'income' | 'expense';
+  operationTypes?: OperationType[]; // empty or undefined = all operation types
   search: string;
   minAmount?: number;
   maxAmount?: number;

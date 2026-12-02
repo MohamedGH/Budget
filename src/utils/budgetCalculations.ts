@@ -9,7 +9,124 @@ import {
   DayOfWeekData,
   BudgetVarianceData,
   FixedVsVariableData,
+  OperationType,
 } from '../types';
+
+export const OPERATION_TYPE_OPTIONS: { value: OperationType; label: string; shortLabel: string }[] = [
+  { value: 'card', label: 'Paiement par carte', shortLabel: 'Carte' },
+  { value: 'withdrawal', label: 'Retrait DAB / Espèces', shortLabel: 'Retrait DAB' },
+  { value: 'transfer_out', label: 'Virement émis', shortLabel: 'Vir. émis' },
+  { value: 'transfer_in', label: 'Virement reçu', shortLabel: 'Vir. reçu' },
+  { value: 'direct_debit', label: 'Prélèvement SEPA', shortLabel: 'Prélèvement' },
+  { value: 'bank_fee', label: 'Frais bancaires', shortLabel: 'Frais' },
+  { value: 'other', label: 'Autre opération', shortLabel: 'Autre' },
+];
+
+function normalizeTextForOp(str: string): string {
+  return (str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function detectOperationType(tx: Transaction): OperationType {
+  const label = normalizeTextForOp(tx.label);
+  const desc = normalizeTextForOp(tx.rawDescription || '');
+  const cat = normalizeTextForOp(tx.category || '');
+  const combined = `${label} ${desc}`;
+
+  // 1. Bank fees (checked before card since "FRAIS PAIEMENT ... CARTE" contains "carte")
+  if (
+    combined.includes('tenue de compte') ||
+    combined.includes('frais paiement') ||
+    combined.includes('frais bancaire') ||
+    combined.includes('cotisation') ||
+    combined.includes('agios') ||
+    combined.includes('commission')
+  ) {
+    return 'bank_fee';
+  }
+
+  // 2. ATM Withdrawals (checked before card since "CARTE X0374 RETRAIT DAB..." starts with "CARTE")
+  if (
+    combined.includes('retrait dab') ||
+    combined.includes('retrait ') ||
+    combined.startsWith('retrait') ||
+    combined.includes('cash services') ||
+    combined.includes('distributeur') ||
+    cat === 'retraits'
+  ) {
+    return 'withdrawal';
+  }
+
+  // 3. Outgoing & Incoming Transfers
+  const isOutgoingText =
+    combined.includes('vir emis') ||
+    combined.includes('vir europeen emis') ||
+    combined.includes('vir inst emis') ||
+    combined.includes('virement emis') ||
+    combined.includes('virement sortant');
+
+  const isIncomingText =
+    combined.includes('vir recu') ||
+    combined.includes('vir inst re') ||
+    combined.includes('virement recu') ||
+    combined.includes('virement entrant');
+
+  const isGenericTransfer = combined.includes('virement') || /\bvir\b/.test(combined);
+
+  if (isOutgoingText || cat === 'virements emis' || (isGenericTransfer && tx.amount < 0)) {
+    return 'transfer_out';
+  }
+  if (isIncomingText || cat === 'virements recuts' || cat === 'virements recus' || (isGenericTransfer && tx.amount > 0)) {
+    return 'transfer_in';
+  }
+
+  // 4. Direct debits
+  if (
+    combined.includes('prelevement') ||
+    combined.includes('prlv') ||
+    combined.includes('mandat') ||
+    combined.includes('sepa')
+  ) {
+    return 'direct_debit';
+  }
+
+  // 5. Card payments
+  if (
+    combined.includes('carte ') ||
+    combined.startsWith('carte') ||
+    combined.includes('cb ') ||
+    combined.includes('commerce electronique')
+  ) {
+    return 'card';
+  }
+
+  return 'other';
+}
+
+export function normalizeOperationSignature(label: string): string {
+  return (label || '')
+    .toUpperCase()
+    .replace(/^CARTE\s+X\d+\s+(\d{2}\/\d{2}\s+)?/i, '')
+    .replace(/\d{2}\/\d{2}\/\d{2,4}/g, '')
+    .replace(/\d{2}H\d{2}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function getSimilarTransactions(
+  targetTx: Transaction,
+  allTransactions: Transaction[]
+): Transaction[] {
+  const sig = normalizeOperationSignature(targetTx.label);
+  if (!sig || sig.length < 3) return [];
+  return allTransactions.filter(tx => {
+    if (tx.id === targetTx.id) return false;
+    const otherSig = normalizeOperationSignature(tx.label);
+    return otherSig === sig || (sig.length >= 6 && (otherSig.includes(sig) || sig.includes(otherSig)));
+  });
+}
 
 export const MONTH_NAMES_FR = [
   'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
@@ -109,9 +226,15 @@ export function filterTransactions(
       return false;
     }
 
-    // 3. Type Filter
+    // 3. Type Filter (Income / Expense)
     if (filters.type === 'income' && tx.amount < 0) return false;
     if (filters.type === 'expense' && tx.amount >= 0) return false;
+
+    // 3b. Operation Type Filter (Carte, Retrait, Virement émis/reçu, Prélèvement, Frais...)
+    if (filters.operationTypes && filters.operationTypes.length > 0) {
+      const opType = detectOperationType(tx);
+      if (!filters.operationTypes.includes(opType)) return false;
+    }
 
     // 4. Reconciled / Pointée Status
     if (filters.reconciledStatus === 'reconciled' && !tx.isPointed) return false;
